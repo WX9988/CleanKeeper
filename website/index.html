@@ -3,454 +3,1277 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CleanKeeper · 开源跨平台网络纯净守护与防封熔断工具</title>
+  <title>CleanKeeper — 开源跨平台网络纯净守护与防封熔断平台</title>
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <script src="./config.js"></script>
   <style>
     :root {
-      --bg: #ffffff;
-      --surface: #f5f5f7;
-      --card: #ffffff;
-      --border: #e8e8ed;
-      --text: #1d1d1f;
-      --muted: #6e6e73;
+      --grey-0: #ffffff;
+      --grey-10: #f8f9fc;
+      --grey-15: #f0f1f5;
+      --grey-20: #eff2f7;
+      --grey-50: #e6eaf0;
+      --grey-300: #b2bbc5;
+      --grey-800: #45474d;
+      --grey-900: #2f3034;
+      --grey-1000: #212226;
+      --grey-1200: #121317;
+      --blue: #3279f9;
       --green: #34c759;
-      --green-hover: #2fb851;
-      --blue: #4285f4;
-      --amber: #ff9500;
-      --red: #ff3b30;
+      --amber: #fbbc05;
+      --red: #ea4335;
+      --outline: rgba(33, 34, 38, 0.12);
+      --outline-soft: rgba(33, 34, 38, 0.06);
+      --page-margin: clamp(20px, 5vw, 72px);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
+      font-family: "Google Sans", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
+      background: var(--grey-0);
+      color: var(--grey-1200);
       -webkit-font-smoothing: antialiased;
-      line-height: 1.6;
+      overflow-x: hidden;
     }
     a { color: inherit; text-decoration: none; }
-    .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding-inline: var(--page-margin); }
 
-    header {
+    /* Sticky Header + Announcement Bar */
+    .site-header {
       position: sticky;
       top: 0;
-      z-index: 50;
-      background: rgba(255, 255, 255, 0.86);
+      z-index: 60;
+      background: rgba(255, 255, 255, 0.88);
       backdrop-filter: blur(18px);
-      border-bottom: 1px solid var(--border);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--outline-soft);
     }
-    .nav {
-      height: 60px;
+    .nav-row {
+      height: 64px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 20px;
+      gap: 24px;
     }
+    .nav-left { display: flex; align-items: center; gap: 36px; }
     .brand {
-      display: flex;
+      display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-size: 16px;
-      font-weight: 700;
+      font-size: 17px;
+      font-weight: 500;
       letter-spacing: -0.02em;
+      color: var(--grey-1200);
     }
-    .brand img { width: 30px; height: 30px; border-radius: 50%; }
+    .brand img { width: 28px; height: 28px; border-radius: 50%; }
     .nav-links {
       display: flex;
       align-items: center;
       gap: 24px;
-      font-size: 13.5px;
-      font-weight: 500;
-      color: var(--muted);
+      font-size: 14.5px;
+      font-weight: 450;
+      color: var(--grey-800);
     }
-    .nav-links a:hover { color: var(--text); }
-    .nav-cta {
-      background: var(--text);
-      color: #fff !important;
-      padding: 7px 16px;
-      border-radius: 999px;
-      font-size: 13px;
-      font-weight: 500;
-      transition: opacity .15s;
-    }
-    .nav-cta:hover { opacity: 0.88; }
+    .nav-links a { transition: color .15s; }
+    .nav-links a:hover { color: var(--grey-1200); }
+    .nav-right { display: flex; align-items: center; gap: 10px; }
 
-    .hero {
-      padding: 82px 0 68px;
-      text-align: center;
-      background: linear-gradient(180deg, #fafbfd 0%, #ffffff 100%);
-      border-bottom: 1px solid #f0f0f5;
-    }
-    .hero-badge {
+    .pill-btn {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 8px;
-      padding: 5px 14px;
-      border-radius: 999px;
-      background: rgba(52, 199, 89, 0.11);
-      color: #1f8b3c;
-      font-size: 12.5px;
+      border-radius: 9999px;
+      font-size: 14.5px;
+      font-weight: 500;
+      padding: 9px 20px;
+      border: 1px solid transparent;
+      cursor: pointer;
+      transition: background .18s, border-color .18s, transform .14s;
+      white-space: nowrap;
+    }
+    .pill-btn:active { transform: scale(0.98); }
+    .pill-primary { background: var(--grey-1200); color: #fff; }
+    .pill-primary:hover { background: var(--grey-900); }
+    .pill-tonal { background: var(--grey-10); color: var(--grey-1200); border-color: var(--outline-soft); }
+    .pill-tonal:hover { background: var(--grey-15); }
+    .pill-white { background: #fff; color: var(--grey-1200); }
+    .pill-white:hover { background: #f0f1f5; }
+    .pill-dark-tonal { background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255,255,255,0.12); }
+    .pill-dark-tonal:hover { background: rgba(255, 255, 255, 0.2); }
+    .pill-lg { padding: 13px 26px; font-size: 16px; }
+
+    .announce-bar {
+      background: var(--grey-10);
+      border-top: 1px solid var(--outline-soft);
+      padding: 9px var(--page-margin);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--grey-1000);
+    }
+    .announce-bar.hidden { display: none; }
+    .new-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--grey-1200);
+      color: #fff;
+      font-size: 10.5px;
       font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 2px 9px;
+      border-radius: 9999px;
+    }
+    .announce-link {
+      font-weight: 500;
+      color: var(--grey-1200);
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .announce-link:hover { text-decoration: underline; }
+    .announce-close {
+      position: absolute;
+      right: 18px;
+      background: transparent;
+      border: none;
+      color: var(--grey-800);
+      cursor: pointer;
+      font-size: 16px;
+      padding: 4px;
+      line-height: 1;
+    }
+
+    /* Section 1: Hero with Interactive Multicolor Radial Particle Canvas */
+    .hero {
+      position: relative;
+      min-height: calc(100vh - 104px);
+      min-height: 660px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      background: var(--grey-0);
+      padding: 72px 0 64px;
+    }
+    #heroParticles {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .hero-inner {
+      position: relative;
+      z-index: 2;
+      text-align: center;
+      max-width: 920px;
+      padding-inline: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    .hero-brand-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 18px;
+      font-weight: 500;
+      color: var(--grey-1000);
       margin-bottom: 24px;
     }
-    .hero-badge .dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--green);
-    }
+    .hero-brand-row img { width: 32px; height: 32px; border-radius: 50%; }
     .hero h1 {
-      font-size: clamp(32px, 5vw, 52px);
-      font-weight: 700;
-      letter-spacing: -0.03em;
-      line-height: 1.15;
-      max-width: 780px;
-      margin: 0 auto 18px;
+      font-size: clamp(38px, 6vw, 76px);
+      font-weight: 500;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      color: var(--grey-1200);
+      margin-bottom: 24px;
     }
-    .hero p {
-      font-size: 16.5px;
-      color: var(--muted);
-      max-width: 620px;
-      margin: 0 auto 34px;
+    .hero-sub {
+      font-size: clamp(15.5px, 1.4vw, 18.5px);
+      line-height: 1.55;
+      color: var(--grey-800);
+      max-width: 640px;
+      margin-bottom: 34px;
     }
-    .dl-group {
+    .hero-ctas {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       gap: 12px;
-      margin-bottom: 16px;
+      margin-bottom: 36px;
     }
-    .btn {
+    .glass-callout {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 10px 8px 16px;
+      border-radius: 9999px;
+      background: rgba(245, 246, 248, 0.88);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(18, 19, 23, 0.1);
+      font-size: 13.5px;
+      color: var(--grey-1000);
+      transition: background .15s, border-color .15s;
+    }
+    .glass-callout:hover { background: rgba(240, 241, 245, 0.96); border-color: rgba(18, 19, 23, 0.18); }
+    .callout-dots { display: inline-flex; align-items: center; gap: 5px; }
+    .callout-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+    .callout-arrow {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: #fff;
+      border: 1px solid var(--outline-soft);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 9px;
-      padding: 13px 24px;
-      border-radius: 14px;
-      font-size: 14.5px;
-      font-weight: 600;
-      cursor: pointer;
-      border: 1px solid transparent;
-      transition: transform .12s, background .15s, border-color .15s;
+      font-size: 13px;
     }
-    .btn:active { transform: scale(0.98); }
-    .btn-primary {
-      background: var(--green);
+
+    /* Section 2: Dark Obsidian Platform Showcase Card */
+    .showcase-section { padding: 12px 0 88px; }
+    .obsidian-card {
+      position: relative;
+      border-radius: 36px;
+      background: radial-gradient(circle at 50% 35%, rgba(49, 134, 255, 0.22), transparent 58%),
+                  linear-gradient(160deg, #0a1020 0%, #0e172a 55%, #070a12 100%);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: clamp(28px, 4.5vw, 60px);
+      overflow: hidden;
       color: #fff;
-      box-shadow: 0 6px 20px rgba(52, 199, 89, 0.26);
+      box-shadow: 0 28px 80px rgba(8, 13, 26, 0.18);
     }
-    .btn-primary:hover { background: var(--green-hover); }
-    .btn-secondary {
-      background: #fff;
-      color: var(--text);
-      border-color: #d8d8df;
+    .obsidian-grid-bg {
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
     }
-    .btn-secondary:hover { background: var(--surface); }
-    .dl-meta {
+    .mock-shell {
+      position: relative;
+      z-index: 2;
+      max-width: 980px;
+      margin: 0 auto;
+      border-radius: 22px;
+      background: rgba(20, 22, 29, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(18px);
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    }
+    .mock-bar {
+      height: 44px;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
       font-size: 12.5px;
-      color: #86868b;
+      color: rgba(255,255,255,0.72);
     }
-
-    .section { padding: 72px 0; }
-    .section-alt { background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-    .section-head {
-      text-align: center;
-      max-width: 600px;
-      margin: 0 auto 44px;
-    }
-    .section-head h2 {
-      font-size: 28px;
-      font-weight: 700;
-      letter-spacing: -0.025em;
-      margin-bottom: 10px;
-    }
-    .section-head p { font-size: 14.5px; color: var(--muted); }
-
-    .grid-3 {
+    .mac-dots { display: flex; gap: 7px; }
+    .mac-dots span { width: 10px; height: 10px; border-radius: 50%; }
+    .mock-body {
+      padding: 26px;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
+      grid-template-columns: 1.15fr 1fr;
+      gap: 20px;
+    }
+    .mock-hero-box {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 18px;
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
       gap: 18px;
     }
-    .card {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 26px;
-      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+    .score-row { display: flex; align-items: center; gap: 20px; }
+    .ring-gauge {
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      background: conic-gradient(#34c759 0deg 260deg, #fbbc05 260deg 310deg, #ea4335 310deg 360deg);
+      padding: 7px;
+      flex-shrink: 0;
     }
-    .icon-box {
-      width: 40px;
-      height: 40px;
-      border-radius: 12px;
+    .ring-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: #14161d;
       display: flex;
       align-items: center;
       justify-content: center;
-      margin-bottom: 16px;
-      font-size: 18px;
+      font-size: 24px;
       font-weight: 700;
+      font-variant-numeric: tabular-nums;
     }
-    .icon-green { background: rgba(52,199,89,0.12); color: #1f8b3c; }
-    .icon-amber { background: rgba(255,149,0,0.14); color: #b86200; }
-    .icon-blue { background: rgba(66,133,244,0.12); color: #2563eb; }
-    .card h3 { font-size: 16.5px; font-weight: 600; margin-bottom: 8px; letter-spacing: -0.01em; }
-    .card p { font-size: 13.5px; color: var(--muted); line-height: 1.65; }
-
-    .grid-4 {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 12px;
-      margin-top: 28px;
-    }
-    .mini-card {
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 16px 18px;
-    }
-    .mini-tag {
-      display: inline-block;
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(52,199,89,0.12);
-      color: #1f8b3c;
-      margin-bottom: 8px;
-    }
-    .mini-card h4 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
-    .mini-card p { font-size: 12px; color: var(--muted); }
-
-    .community-box {
-      display: grid;
-      grid-template-columns: 1.25fr 0.75fr;
-      gap: 36px;
-      align-items: center;
-      background: #fff;
-      border: 1px solid var(--border);
-      border-radius: 24px;
-      padding: 40px;
-      box-shadow: 0 8px 30px rgba(0,0,0,0.03);
-    }
-    .community-box h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 12px; }
-    .community-box p { font-size: 14.5px; color: var(--muted); margin-bottom: 14px; line-height: 1.75; }
-    .slogan {
+    .mock-ip { font-family: "SF Mono", Consolas, Menlo, monospace; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+    .mock-badge-green {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 14px;
-      border-radius: 12px;
-      background: rgba(66,133,244,0.08);
-      color: #2563eb;
-      font-size: 13.5px;
-      font-weight: 600;
+      gap: 6px;
+      font-size: 12px;
+      color: #4ade80;
+      background: rgba(52,199,89,0.14);
+      padding: 3px 10px;
+      border-radius: 999px;
       margin-top: 6px;
     }
-    .qr-wrap {
+    .pulse-svg { width: 100%; height: 42px; display: block; }
+    .mock-checks {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .mock-chk {
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+      padding: 13px 14px;
+    }
+    .mock-chk-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--grey-300); margin-bottom: 5px; }
+    .mock-chk-ok { color: #4ade80; font-weight: 600; }
+    .mock-chk-val { font-size: 13.5px; font-weight: 600; color: #fff; }
+
+    /* Section 3: Floating Icon Medallions + Statement */
+    .statement-section { padding: 48px 0 96px; text-align: center; }
+    .medallion-strip {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 14px;
+      overflow: hidden;
+      padding: 28px 0 56px;
+      flex-wrap: nowrap;
+    }
+    .medallion {
+      width: 78px;
+      height: 78px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: rgba(183, 191, 217, 0.11);
+      border: 1px solid var(--outline-soft);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--grey-1000);
+      animation: floatBob 4.2s ease-in-out infinite;
+    }
+    .medallion:nth-child(even) { animation-delay: -1.4s; }
+    .medallion:nth-child(3n) { animation-delay: -2.6s; }
+    .medallion:nth-child(4n) { animation-delay: -0.7s; }
+    @keyframes floatBob {
+      0%, 100% { transform: translateY(-9px); }
+      50% { transform: translateY(11px); }
+    }
+    .statement-text {
+      font-size: clamp(28px, 4vw, 52px);
+      font-weight: 450;
+      line-height: 1.18;
+      letter-spacing: -0.028em;
+      max-width: 960px;
+      margin: 0 auto;
+      color: var(--grey-1200);
+    }
+
+    /* Section 4: Feature Explorer (Asymmetric 2-Col Alternating Light Rainbow Halo & Dark Starfield) */
+    .explorer-section { padding: 36px 0 80px; }
+    .explorer-row {
+      display: grid;
+      grid-template-columns: 0.92fr 1.08fr;
+      gap: clamp(32px, 5vw, 80px);
+      align-items: center;
+      padding: 64px 0;
+      border-top: 1px solid var(--outline-soft);
+    }
+    .explorer-eyebrow {
+      display: inline-block;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 4px 12px;
+      border-radius: 9999px;
+      background: var(--grey-10);
+      border: 1px solid var(--outline-soft);
+      color: var(--grey-800);
+      margin-bottom: 18px;
+    }
+    .explorer-copy h2 {
+      font-size: clamp(28px, 3.2vw, 42px);
+      font-weight: 500;
+      line-height: 1.15;
+      letter-spacing: -0.028em;
+      margin-bottom: 16px;
+    }
+    .explorer-copy p {
+      font-size: 16.5px;
+      line-height: 1.65;
+      color: var(--grey-800);
+      margin-bottom: 24px;
+    }
+    .explorer-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      font-size: 14.5px;
+      color: var(--grey-1000);
+    }
+    .explorer-list li { display: flex; align-items: center; gap: 10px; }
+    .explorer-list li span.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
+
+    /* Antigravity Rainbow Halo Light Card */
+    .halo-card {
+      position: relative;
+      border-radius: 32px;
+      padding: 28px;
+      background:
+        radial-gradient(circle at 12% 14%, rgba(66, 133, 244, 0.22), transparent 44%),
+        radial-gradient(circle at 88% 18%, rgba(251, 188, 5, 0.22), transparent 44%),
+        radial-gradient(circle at 82% 88%, rgba(52, 199, 89, 0.2), transparent 44%),
+        radial-gradient(circle at 15% 86%, rgba(234, 67, 53, 0.16), transparent 42%),
+        #f8f9fc;
+      border: 1px solid var(--outline-soft);
+      min-height: 410px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .halo-inner {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(14px);
+      border-radius: 22px;
+      border: 1px solid rgba(33, 34, 38, 0.08);
+      padding: 22px;
+      box-shadow: 0 18px 44px rgba(18, 19, 23, 0.08);
+    }
+    .defense-mini-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .def-item {
+      border: 1px solid var(--outline-soft);
+      background: #fafbfd;
+      border-radius: 14px;
+      padding: 12px 14px;
+    }
+    .def-item-h { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--grey-800); margin-bottom: 4px; }
+    .def-pill { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(52,199,89,0.14); color: #1f8b3c; }
+    .def-val { font-size: 13.5px; font-weight: 600; color: var(--grey-1200); }
+
+    /* Antigravity Dark Starfield CLI / Lock Card */
+    .dark-feature-card {
+      position: relative;
+      border-radius: 32px;
+      padding: 28px;
+      background:
+        radial-gradient(circle at 20% 20%, rgba(50, 121, 249, 0.24), transparent 50%),
+        radial-gradient(circle at 80% 80%, rgba(52, 199, 89, 0.16), transparent 50%),
+        var(--grey-1200);
+      min-height: 410px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .term-box {
+      width: 100%;
+      background: #181a20;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 24px 50px rgba(0,0,0,0.5);
+    }
+    .term-head {
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid rgba(255,255,255,0.07);
+      font-family: "SF Mono", Consolas, monospace;
+      font-size: 11.5px;
+      color: var(--grey-300);
+    }
+    .term-body {
+      padding: 20px;
+      font-family: "SF Mono", Consolas, Menlo, monospace;
+      font-size: 12.5px;
+      line-height: 1.85;
+      color: #e5e7eb;
+    }
+    .t-dim { color: #71717a; }
+    .t-amber { color: #fbbf24; }
+    .t-green { color: #4ade80; }
+    .t-blue { color: #60a5fa; }
+    .t-red { color: #f87171; }
+
+    /* App list mini mockup inside Halo card */
+    .app-row-mock {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 11px 12px;
+      border-bottom: 1px solid var(--outline-soft);
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .app-row-mock:last-child { border-bottom: none; }
+    .app-tag-lock { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: rgba(255,149,0,0.14); color: #b86200; font-weight: 600; }
+    .app-tag-safe { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(52,199,89,0.14); color: #1f8b3c; font-weight: 600; }
+    .toggle-on { width: 34px; height: 20px; border-radius: 999px; background: var(--green); position: relative; }
+    .toggle-on::after { content: ""; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+
+    /* Diagnostic pills inside dark halo card */
+    .diag-chips { display: flex; flex-wrap: wrap; gap: 9px; justify-content: center; max-width: 440px; }
+    .diag-chip {
+      padding: 9px 15px;
+      border-radius: 9999px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    /* Section 5: Dual Audience Split (try-solutions-section) */
+    .split-section {
+      border-top: 1px solid var(--outline-soft);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .split-col {
+      position: relative;
+      padding: clamp(56px, 7vw, 104px) clamp(24px, 5vw, 72px);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      min-height: 440px;
+    }
+    .split-col:first-child { border-right: 1px solid var(--outline-soft); background: var(--grey-10); }
+    .split-dots-bg {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(18, 19, 23, 0.14) 1px, transparent 1px);
+      background-size: 20px 20px;
+      opacity: 0.45;
+      pointer-events: none;
+    }
+    .split-content { position: relative; z-index: 2; max-width: 440px; }
+    .tiny-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--outline);
+      background: #fff;
+      color: var(--grey-800);
+      margin-bottom: 18px;
+    }
+    .split-content h3 {
+      font-size: clamp(26px, 3vw, 38px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      line-height: 1.18;
+      margin-bottom: 14px;
+    }
+    .split-content p { font-size: 15.5px; color: var(--grey-800); line-height: 1.65; margin-bottom: 26px; }
+
+    /* Section 6: Rounded Light Community Card (Mirroring Antigravity Newsletter Card) */
+    .community-section { padding: 80px 0 48px; }
+    .community-card {
+      background: var(--grey-10);
+      border-radius: 36px;
+      padding: clamp(32px, 5vw, 60px);
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 40px;
+      align-items: center;
+    }
+    .community-card h2 {
+      font-size: clamp(26px, 3.2vw, 38px);
+      font-weight: 500;
+      letter-spacing: -0.025em;
+      margin-bottom: 12px;
+    }
+    .community-card p { font-size: 15.5px; color: var(--grey-800); line-height: 1.7; margin-bottom: 22px; }
+    .topic-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+    .topic-chip {
+      padding: 7px 14px;
+      border-radius: 9999px;
+      font-size: 13px;
+      font-weight: 500;
+      background: #fff;
+      color: var(--grey-1000);
+      border: 1px solid var(--outline-soft);
+    }
+    .topic-chip.active { background: var(--grey-1200); color: #fff; border-color: var(--grey-1200); }
+    .qr-panel {
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      gap: 10px;
+      gap: 12px;
     }
-    .qr-wrap img {
-      width: 210px;
-      height: 210px;
-      border-radius: 16px;
-      border: 1px solid var(--border);
+    .qr-panel img {
+      width: 220px;
+      height: 220px;
+      border-radius: 22px;
       background: #fff;
-      padding: 6px;
+      padding: 10px;
+      border: 1px solid var(--outline-soft);
+      box-shadow: 0 12px 30px rgba(18,19,23,0.06);
     }
-    .qr-wrap span { font-size: 12px; color: #86868b; }
+    .qr-panel span { font-size: 12.5px; color: var(--grey-800); }
 
-    footer {
-      border-top: 1px solid var(--border);
-      padding: 28px 0;
-      font-size: 12.5px;
-      color: #86868b;
+    /* Section 7: Bottom Deep Dark Starfield Download CTA (Exact Antigravity Signature) */
+    .bottom-cta-wrap { padding: 24px 0 88px; }
+    .bottom-dark-card {
+      position: relative;
+      border-radius: 36px;
+      background: var(--grey-1200);
+      color: #fff;
+      padding: clamp(88px, 12vw, 168px) clamp(24px, 6vw, 88px);
+      overflow: hidden;
     }
-    .foot-row {
+    #starfieldCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .bottom-dark-inner { position: relative; z-index: 2; max-width: 720px; }
+    .bottom-dark-inner h2 {
+      font-size: clamp(36px, 5.4vw, 68px);
+      font-weight: 500;
+      letter-spacing: -0.03em;
+      line-height: 1.08;
+      margin-bottom: 34px;
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .rainbow-cursor {
+      display: inline-block;
+      width: 4px;
+      height: 0.92em;
+      border-radius: 3px;
+      background: linear-gradient(180deg, #4285f4 0%, #34c759 35%, #fbbc05 70%, #ea4335 100%);
+      animation: blinkCursor 1.1s steps(2, start) infinite;
+    }
+    @keyframes blinkCursor { to { opacity: 0.15; } }
+    .bottom-dl-row { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    /* Footer with Antigravity Floating Wordmark */
+    footer {
+      border-top: 1px solid var(--outline-soft);
+      padding: 64px 0 36px;
+      background: var(--grey-0);
+    }
+    .foot-top {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr 1fr;
+      gap: 36px;
+      margin-bottom: 64px;
+    }
+    .foot-lead { font-size: 26px; font-weight: 500; letter-spacing: -0.02em; color: var(--grey-1200); }
+    .foot-col h4 { font-size: 13px; font-weight: 600; color: var(--grey-800); margin-bottom: 14px; }
+    .foot-col a { display: block; font-size: 14px; color: var(--grey-1000); padding: 5px 0; }
+    .foot-col a:hover { color: var(--blue); }
+
+    .giant-wordmark {
+      font-size: clamp(54px, 13.5vw, 188px);
+      font-weight: 500;
+      letter-spacing: -0.045em;
+      line-height: 1;
+      color: var(--grey-1200);
+      user-select: none;
+      margin-bottom: 48px;
+      display: flex;
+      align-items: baseline;
+    }
+    .float-e { display: inline-block; transform: translateY(-0.08em) rotate(-4deg); }
+    .float-r { display: inline-block; transform: translateY(-0.18em) rotate(8deg); color: var(--grey-1200); }
+
+    .foot-bottom {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 16px;
+      padding-top: 22px;
+      border-top: 1px solid var(--outline-soft);
+      font-size: 13px;
+      color: var(--grey-800);
     }
-    .foot-links { display: flex; gap: 18px; }
-    .foot-links a:hover { color: var(--text); }
+    .foot-bottom-links { display: flex; gap: 20px; flex-wrap: wrap; }
+    .foot-bottom-links a:hover { color: var(--grey-1200); }
 
-    @media (max-width: 860px) {
-      .grid-3, .community-box { grid-template-columns: 1fr; }
-      .grid-4 { grid-template-columns: repeat(2, 1fr); }
-      .nav-links a:not(.nav-cta) { display: none; }
-    }
-    @media (max-width: 520px) {
-      .grid-4 { grid-template-columns: 1fr; }
-      .community-box { padding: 24px; }
+    @media (max-width: 960px) {
+      .nav-links { display: none; }
+      .mock-body, .explorer-row, .split-section, .community-card, .foot-top { grid-template-columns: 1fr; }
+      .split-col:first-child { border-right: none; border-bottom: 1px solid var(--outline-soft); }
+      .medallion-strip { gap: 10px; }
+      .medallion { width: 60px; height: 60px; }
     }
   </style>
 </head>
 <body>
-  <header>
-    <div class="container nav">
-      <a href="#" class="brand">
-        <img src="./assets/logo.png" alt="CleanKeeper" />
-        <span>CleanKeeper</span>
-      </a>
-      <div class="nav-links">
-        <a href="#features">核心防线</a>
-        <a href="#lock">冷启动锁</a>
-        <a href="#community">AI 交流社群</a>
-        <a id="navGithub" href="#download" target="_blank" rel="noopener">GitHub</a>
-        <a href="#download" class="nav-cta">免费下载</a>
+  <header class="site-header">
+    <div class="wrap nav-row">
+      <div class="nav-left">
+        <a href="#" class="brand">
+          <img src="./assets/logo.png" alt="CleanKeeper" />
+          <span>CleanKeeper</span>
+        </a>
+        <nav class="nav-links">
+          <a href="#features">核心防线</a>
+          <a href="#lock">冷启动锁</a>
+          <a href="#diagnostics">网络诊断</a>
+          <a href="#community">AI 交流社群</a>
+          <a id="navGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub</a>
+        </nav>
       </div>
+      <div class="nav-right">
+        <a href="./admin/" class="pill-btn pill-tonal">管理中台 ↗</a>
+        <a href="#download-cta" class="pill-btn pill-primary">立即下载 ↓</a>
+      </div>
+    </div>
+    <div id="announceBar" class="announce-bar">
+      <span class="new-chip">✦ NEW</span>
+      <span id="announceText">CleanKeeper v1.0.0 正式开源发布 · Windows 与 macOS 双端免费下载</span>
+      <a id="announceLink" href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener" class="announce-link">查看发布 →</a>
+      <button class="announce-close" aria-label="关闭" onclick="document.getElementById('announceBar').classList.add('hidden')">×</button>
     </div>
   </header>
 
-  <section id="download" class="hero">
-    <div class="container">
-      <div class="hero-badge">
-        <span class="dot"></span>
-        <span id="versionBadge">MIT 开源 · 永久免费 · v1.0.0</span>
+  <section class="hero">
+    <canvas id="heroParticles"></canvas>
+    <div class="hero-inner">
+      <div class="hero-brand-row">
+        <img src="./assets/logo.png" alt="CleanKeeper" />
+        <span>CleanKeeper</span>
       </div>
-      <h1>给 AI 工具的每一条网络请求，<br />上好安全锁</h1>
-      <p>
-        面向 Claude Desktop、Orca、Cursor、ChatGPT 等海外软件的跨平台网络纯净守护与毫秒级防封熔断工具，彻底杜绝代理掉线与冷启动真实 IP 泄露。
+      <h1>给 AI 工具的每一条连接，<br />带来零泄露的安心守护</h1>
+      <p class="hero-sub">
+        开源、永久免费的跨平台网络纯净守护与防封熔断平台。将 8 项实时隔离防线、三层冷启动防泄露锁与 11 项专业网络诊断融于一体。
       </p>
-      <div class="dl-group">
-        <a id="dlWin" href="#" class="btn btn-primary">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.55 10.67 4.5v7.05H3V5.55zm8.67-1.19L21 3v8.55h-9.33V4.36zM3 12.45h7.67v7.05L3 18.45v-6zm8.67 0H21V21l-9.33-1.36v-7.19z"/></svg>
-          <span>下载 Windows 版 (.exe)</span>
+      <div class="hero-ctas">
+        <a id="heroWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-primary pill-lg">
+          下载 Windows 版 (.exe) ↓
         </a>
-        <a id="dlMac" href="#" class="btn btn-secondary">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.86-1.01 2.96 1.08.08 2.16-.54 2.83-1.34"/></svg>
-          <span>下载 macOS 版 (.dmg)</span>
+        <a id="heroMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-tonal pill-lg">
+          下载 macOS 版 (.dmg)
         </a>
       </div>
-      <div id="dlMeta" class="dl-meta">支持 Windows 10/11 与 macOS (Apple Silicon / Intel) · 安装包通过 GitHub Actions 公开透明构建</div>
+      <a href="#features" class="glass-callout">
+        <span class="callout-dots">
+          <i style="background:#4285f4"></i>
+          <i style="background:#34c759"></i>
+          <i style="background:#fbbc05"></i>
+          <i style="background:#ea4335"></i>
+        </span>
+        <span id="heroMeta">支持 Claude Desktop、Orca、Cursor、ChatGPT 等海外工具 · MIT 开源免费</span>
+        <span class="callout-arrow">→</span>
+      </a>
     </div>
   </section>
 
-  <section id="features" class="section">
-    <div class="container">
-      <div class="section-head">
-        <h2>不只是 IP 查询，更是实时在岗的防封守护</h2>
-        <p>借鉴 Cage 隔离理念，将 8 项防泄露防线、毫秒级熔断、冷启动锁与 11 项专业网络诊断融于一体</p>
-      </div>
-      <div class="grid-3">
-        <div class="card">
-          <div class="icon-box icon-green">01</div>
-          <h3>默认「仅断应用网」不关软件</h3>
-          <p>检测到代理断开、网卡切换或节点漂移落入禁区时，默认从应用层切断受保护软件的联网而不关闭窗口、不丢手头内容；微信、飞书等「免熔断」白名单永久放行。</p>
-        </div>
-        <div id="lock" class="card">
-          <div class="icon-box icon-amber">02</div>
-          <h3>三层「冷启动防泄露锁」</h3>
-          <p>支持开机静默自启守护、应用内「▶ 安全启动」先过体检再拉起，以及可选系统级「🔒 离线断网锁」——就算关掉 CleanKeeper 直接双击 Claude，也一字节流量发不出去。</p>
-        </div>
-        <div class="card">
-          <div class="icon-box icon-blue">03</div>
-          <h3>集成全套专业网络诊断</h3>
-          <p>一站式内嵌 IP 分流检测、Claude AI 风控评分、DNS 泄露、WebRTC 泄露、Cloudflare 边缘节点、全球 Ping 与 WHOIS 查询，省去来回切网页的繁琐。</p>
-        </div>
-      </div>
-
-      <div class="grid-4">
-        <div class="mini-card">
-          <span class="mini-tag">防线 1</span>
-          <h4>出口禁区隔离</h4>
-          <p>实时拦截落入 CN / HK / MO 等受限地区的异常出口</p>
-        </div>
-        <div class="mini-card">
-          <span class="mini-tag">防线 2</span>
-          <h4>出口 IP 锁定</h4>
-          <p>一键锁定当前纯净 IP，节点悄悄漂移立刻熔断</p>
-        </div>
-        <div class="mini-card">
-          <span class="mini-tag">防线 3</span>
-          <h4>公网 IPv6 旁路</h4>
-          <p>实测对外 IPv6 出口，精准区分代理接管与真实泄露</p>
-        </div>
-        <div class="mini-card">
-          <span class="mini-tag">防线 4</span>
-          <h4>DNS 与时区指纹</h4>
-          <p>核验代理 DNS 接管状态与系统时区归属地一致性</p>
+  <section class="showcase-section">
+    <div class="wrap">
+      <div class="obsidian-card">
+        <div class="obsidian-grid-bg"></div>
+        <div class="mock-shell">
+          <div class="mock-bar">
+            <div class="mac-dots">
+              <span style="background:#ff5f56"></span>
+              <span style="background:#ffbd2e"></span>
+              <span style="background:#27c93f"></span>
+            </div>
+            <span>CleanKeeper · 实时隔离守护总览</span>
+            <span style="color:#4ade80;font-weight:600;">● 守护中 · 0 泄露</span>
+          </div>
+          <div class="mock-body">
+            <div class="mock-hero-box">
+              <div class="score-row">
+                <div class="ring-gauge"><div class="ring-inner">92</div></div>
+                <div>
+                  <div class="mock-ip">US · 纯净住宅出口</div>
+                  <div class="mock-badge-green">● 环境纯净 · 已锁定出口 IP</div>
+                </div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#b2bbc5;margin-bottom:6px;">
+                  <span>● 线路脉搏实时心跳</span>
+                  <span style="color:#4ade80;font-family:monospace;">42ms · 零抖动</span>
+                </div>
+                <svg class="pulse-svg" viewBox="0 0 360 42" fill="none">
+                  <path d="M0 28 C35 25, 60 12, 95 22 C130 32, 165 14, 200 18 C235 22, 270 10, 305 16 C330 20, 348 15, 360 14" stroke="#34c759" stroke-width="2.5" stroke-linecap="round" />
+                </svg>
+              </div>
+            </div>
+            <div class="mock-checks">
+              <div class="mock-chk">
+                <div class="mock-chk-top"><span>出口禁区隔离</span><span class="mock-chk-ok">合规</span></div>
+                <div class="mock-chk-val">US · 非受限地区</div>
+              </div>
+              <div class="mock-chk">
+                <div class="mock-chk-top"><span>冷启动离线锁</span><span class="mock-chk-ok">已守护</span></div>
+                <div class="mock-chk-val">Claude / Orca 放行</div>
+              </div>
+              <div class="mock-chk">
+                <div class="mock-chk-top"><span>公网 IPv6 旁路</span><span class="mock-chk-ok">代理接管</span></div>
+                <div class="mock-chk-val">海外出口零旁路</div>
+              </div>
+              <div class="mock-chk">
+                <div class="mock-chk-top"><span>DNS 与时区指纹</span><span class="mock-chk-ok">已一致</span></div>
+                <div class="mock-chk-val">代理接管 · 无泄露</div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="community" class="section section-alt">
-    <div class="container">
-      <div class="community-box">
+  <section class="statement-section">
+    <div class="wrap">
+      <div class="medallion-strip" aria-hidden="true">
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>
+      </div>
+      <p class="statement-text">
+        CleanKeeper 是面向 AI 时代的开源网络纯净守护平台，让你告别代理掉线、节点漂移与冷启动封号焦虑。
+      </p>
+    </div>
+  </section>
+
+  <section id="features" class="explorer-section">
+    <div class="wrap">
+      <!-- Pillar 1 -->
+      <div class="explorer-row">
+        <div class="explorer-copy">
+          <span class="explorer-eyebrow">01 · Cage 隔离防线</span>
+          <h2>8 项实时防泄露监测，异常一目了然</h2>
+          <p>
+            不只是静态查 IP，而是 24 小时持续盯守你的网络环境。每张防线卡片均可点击查看详细原理与实测数据，直接告诉你当前是否需要调整。
+          </p>
+          <ul class="explorer-list">
+            <li><span class="dot"></span>实时拦截 CN / HK / MO 等受限出口与节点悄悄漂移</li>
+            <li><span class="dot"></span>实测对外 IPv6 出口，精准区分代理接管与真实旁路泄露</li>
+            <li><span class="dot"></span>1.5 秒级监测系统网卡与路由变动，VPN 掉线瞬间响应</li>
+          </ul>
+        </div>
+        <div class="halo-card">
+          <div class="halo-inner">
+            <div style="font-size:13px;font-weight:600;margin-bottom:12px;display:flex;justify-content:space-between;">
+              <span>隔离防线状态（8 项）</span>
+              <span style="color:#1f8b3c;">全部就绪</span>
+            </div>
+            <div class="defense-mini-grid">
+              <div class="def-item"><div class="def-item-h"><span>出口禁区隔离</span><span class="def-pill">合规</span></div><div class="def-val">US · 非禁区</div></div>
+              <div class="def-item"><div class="def-item-h"><span>出口 IP 锁定</span><span class="def-pill">已锁定</span></div><div class="def-val">双出口一致</div></div>
+              <div class="def-item"><div class="def-item-h"><span>零直连隧道</span><span class="def-pill">TUN 接管</span></div><div class="def-val">Fail-Closed</div></div>
+              <div class="def-item"><div class="def-item-h"><span>网卡切换熔断</span><span class="def-pill">已就绪</span></div><div class="def-val">仅断应用网</div></div>
+              <div class="def-item"><div class="def-item-h"><span>公网 IPv6 旁路</span><span class="def-pill">已接管</span></div><div class="def-val">海外出口安全</div></div>
+              <div class="def-item"><div class="def-item-h"><span>DNS 泄露隔离</span><span class="def-pill">无泄露</span></div><div class="def-val">代理 DNS 接管</div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pillar 2 -->
+      <div id="lock" class="explorer-row">
+        <div class="explorer-copy">
+          <span class="explorer-eyebrow">02 · 冷启动防泄露锁</span>
+          <h2>不开软件、忘了开代理，也一字节不泄露</h2>
+          <p>
+            针对最容易中招的「开机顺手双击 Claude 却忘了开代理」痛点，打造三层防误伤冷启动保护机制，同时提供毫秒级一键全解锁与卸载自动清规则。
+          </p>
+          <ul class="explorer-list">
+            <li><span class="dot" style="background:#ff9500"></span><strong>系统级离线断网锁</strong>：关闭 CleanKeeper 后仍禁止加锁应用直连</li>
+            <li><span class="dot" style="background:#3279f9"></span><strong>▶ 安全启动门禁</strong>：先做实时环境体检，全部绿灯才自动放行并拉起</li>
+            <li><span class="dot"></span><strong>开机静默自启守护</strong>：缩在右下角系统托盘或 macOS 菜单栏，右键直控</li>
+          </ul>
+        </div>
+        <div class="dark-feature-card">
+          <div class="term-box">
+            <div class="term-head">
+              <div class="mac-dots">
+                <span style="background:#ff5f56"></span>
+                <span style="background:#ffbd2e"></span>
+                <span style="background:#27c93f"></span>
+              </div>
+              <span>cleankeeper-guard-engine</span>
+            </div>
+            <div class="term-body">
+              <div><span class="t-dim">09:00:01</span> <span class="t-amber">[OFFLINE-LOCK]</span> Claude.exe 出站封禁规则已上锁</div>
+              <div><span class="t-dim">09:00:12</span> <span class="t-red">[BLOCKED]</span> 拦截冷启动直连尝试 → 出口 CN（0 bytes 发出）</div>
+              <div><span class="t-dim">09:00:25</span> <span class="t-blue">[SAFE-LAUNCH]</span> 正在核验代理出口与 DNS / IPv6...</div>
+              <div><span class="t-dim">09:00:26</span> <span class="t-green">[PASS]</span> 出口 US · 纯净分 92 · 网卡稳定无波动</div>
+              <div><span class="t-dim">09:00:26</span> <span class="t-green">[UNLOCK]</span> 已自动放行离线锁并安全拉起 Claude Desktop</div>
+              <div><span class="t-dim">09:00:27</span> <span class="t-green">[WATCH]</span> 毫秒级心跳守护中 · 托盘绿标常亮</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pillar 3 -->
+      <div class="explorer-row">
+        <div class="explorer-copy">
+          <span class="explorer-eyebrow">03 · 温和断网与免熔断白名单</span>
+          <h2>默认「仅断应用网」，不关窗口、不误伤微信</h2>
+          <p>
+            触发熔断时默认仅通过应用层防火墙切断受保护软件的联网，不关闭你的编辑器或对话窗口；恢复代理并通过安全核验后秒速复网。
+          </p>
+          <ul class="explorer-list">
+            <li><span class="dot"></span>支持自动识别本机已安装软件与官方原版图标</li>
+            <li><span class="dot"></span>微信、飞书、剪映等自动归入「免熔断」白名单，引擎底层永久免疫</li>
+            <li><span class="dot"></span>解除熔断前自动核验网络恢复且无网卡波动（亦支持应急强制解除）</li>
+          </ul>
+        </div>
+        <div class="halo-card">
+          <div class="halo-inner">
+            <div style="font-size:13px;font-weight:600;margin-bottom:10px;display:flex;justify-content:space-between;">
+              <span>受保护应用</span>
+              <span style="color:#6e6e73;font-size:12px;">防封守护 · 免熔断</span>
+            </div>
+            <div class="app-row-mock">
+              <div style="display:flex;align-items:center;gap:8px;"><span>Claude Desktop</span><span class="app-tag-lock">🔒 离线锁</span></div>
+              <div class="toggle-on"></div>
+            </div>
+            <div class="app-row-mock">
+              <div style="display:flex;align-items:center;gap:8px;"><span>Orca</span><span class="app-tag-lock">🔒 离线锁</span></div>
+              <div class="toggle-on"></div>
+            </div>
+            <div class="app-row-mock">
+              <span>Cursor / Claude Code CLI</span>
+              <div class="toggle-on"></div>
+            </div>
+            <div class="app-row-mock">
+              <span>微信 · 飞书 · 剪映专业版</span>
+              <span class="app-tag-safe">免熔断</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Pillar 4 -->
+      <div id="diagnostics" class="explorer-row">
+        <div class="explorer-copy">
+          <span class="explorer-eyebrow">04 · 一站式专业诊断</span>
+          <h2>11 项全栈网络诊断工具，内置免切网页</h2>
+          <p>
+            深度整合专业网络诊断工具箱，一个桌面软件即可完成从 IP 纯净度评分、Claude 专项风控到全球 20 节点 Ping 与 WebRTC 泄露排查的全部检测。
+          </p>
+          <a href="#download-cta" class="pill-btn pill-primary">立即免费下载体验</a>
+        </div>
+        <div class="dark-feature-card">
+          <div class="diag-chips">
+            <span class="diag-chip">IP 查询与分流</span>
+            <span class="diag-chip">Claude AI 专项检测</span>
+            <span class="diag-chip">IP 纯净度评分</span>
+            <span class="diag-chip">60 站点连通测试</span>
+            <span class="diag-chip">DNS 泄露检测</span>
+            <span class="diag-chip">WebRTC 泄露检测</span>
+            <span class="diag-chip">Cloudflare 边缘节点</span>
+            <span class="diag-chip">全球 20 节点 Ping</span>
+            <span class="diag-chip">31 平台服务状态</span>
+            <span class="diag-chip">WHOIS / RDAP 查询</span>
+            <span class="diag-chip">动态 SVG IP 卡片</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="split-section">
+    <div class="split-col">
+      <div class="split-dots-bg"></div>
+      <div class="split-content">
+        <span class="tiny-badge">MIT 开源 · 永久免费</span>
+        <h3>面向每一位 AI 创作者与开发者</h3>
+        <p>所有源代码公开可审计，安装包由 GitHub Actions 自动编译构建，无广告、无订阅费，支持 Windows 与 macOS 原生托盘静默运行。</p>
+        <a href="#download-cta" class="pill-btn pill-primary">免费下载客户端</a>
+      </div>
+    </div>
+    <div class="split-col">
+      <div class="split-content">
+        <span class="tiny-badge">开源工具生态</span>
+        <h3>不止 CleanKeeper，与灵犀提词等工具共同进化</h3>
+        <p>坚持开源精神，希望更多国内小伙伴能用好这一代 AI 工具，做出属于自己的一份事业。欢迎加入交流社群一起共创下一个效率神器。</p>
+        <a href="#community" class="pill-btn pill-tonal">加入 AI 交流社群</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="community" class="community-section">
+    <div class="wrap">
+      <div class="community-card">
         <div>
-          <h2>坚持开源免费，共建高质量 AI 交流社群</h2>
-          <p>
-            CleanKeeper 坚持 MIT 开源精神，永久免费开放给全球伙伴使用。我们希望帮你省去环境排查与防封的琐碎困扰，让更多国内小伙伴能安心用好这一代 AI 工具，做出属于自己的一份事业。
+          <h2 id="commTitle">高质量 AI 资源交流社群</h2>
+          <p id="commSlogan">
+            一起迈向无限可能的 AI 时代。在这里分享 Claude / Cursor 实战经验、防封配置心得、以及更多开源免费 AI 工具的内测名额。
           </p>
-          <p>
-            同一套开源账号体系还通用我们旗下的「免费直播提词器」等工具，一次邮箱验证即可全系通用。欢迎扫码加入交流社群，一起分享实战经验、防封技巧与 AI 前沿应用。
-          </p>
-          <div class="slogan">高质量 AI 资源交流社群 · 一起迈向无限可能的 AI 时代</div>
+          <div class="topic-chips">
+            <span class="topic-chip active">✓ 全部动态</span>
+            <span class="topic-chip">Claude 防封实战</span>
+            <span class="topic-chip">AI 编程与 Agent</span>
+            <span class="topic-chip">灵犀直播提词</span>
+            <span class="topic-chip">开源共创</span>
+          </div>
+          <a id="commGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener" class="pill-btn pill-primary">前往 GitHub 点亮 Star ↗</a>
         </div>
-        <div class="qr-wrap">
-          <img src="./assets/community-qr.png" alt="CleanKeeper AI 交流社群二维码" />
+        <div class="qr-panel">
+          <img id="commQrImg" src="./assets/community-qr.png" alt="CleanKeeper AI 交流社群二维码" />
           <span>微信扫码添加好友，备注 CleanKeeper 即可交流入群</span>
         </div>
       </div>
     </div>
   </section>
 
+  <section id="download-cta" class="bottom-cta-wrap">
+    <div class="wrap">
+      <div class="bottom-dark-card">
+        <canvas id="starfieldCanvas"></canvas>
+        <div class="bottom-dark-inner">
+          <h2><span>下载 CleanKeeper</span><span class="rainbow-cursor" aria-hidden="true"></span></h2>
+          <div class="bottom-dl-row">
+            <a id="bottomWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-white pill-lg">
+              下载 Windows 安装版 (.exe)
+            </a>
+            <a id="bottomMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-dark-tonal pill-lg">
+              下载 macOS 通用版 (.dmg)
+            </a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <footer>
-    <div class="container foot-row">
-      <div>© 2026 CleanKeeper Contributors · MIT License</div>
-      <div class="foot-links">
-        <a id="footGithub" href="#download" target="_blank" rel="noopener">GitHub 开源仓库</a>
-        <a href="./admin/">管理后台</a>
+    <div class="wrap">
+      <div class="foot-top">
+        <div class="foot-lead">安心守护每一次连接</div>
+        <div class="foot-col">
+          <h4>产品功能</h4>
+          <a href="#features">8 项隔离防线</a>
+          <a href="#lock">三层冷启动锁</a>
+          <a href="#diagnostics">11 项专业网络诊断</a>
+          <a href="#download-cta">Windows & macOS 下载</a>
+        </div>
+        <div class="foot-col">
+          <h4>开源与资源</h4>
+          <a id="footGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub 开源仓库</a>
+          <a id="footReleases" href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener">版本更新日志</a>
+          <a href="#community">AI 交流社群</a>
+          <a href="./admin/">统一多软件管理中台</a>
+        </div>
+      </div>
+
+      <div class="giant-wordmark" aria-hidden="true">
+        <span>CleanKeep</span><span class="float-e">e</span><span class="float-r">r</span>
+      </div>
+
+      <div class="foot-bottom">
+        <div>© 2026 CleanKeeper Contributors · MIT Open Source License</div>
+        <div class="foot-bottom-links">
+          <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub</a>
+          <a href="#community">AI 社群</a>
+          <a href="./admin/">管理后台</a>
+        </div>
       </div>
     </div>
   </footer>
 
   <script>
-    (async function initSite() {
-      const cfg = window.CK_SITE_CONFIG || {};
-      const repo = (cfg.githubRepo || '').trim();
-      const versionBadge = document.getElementById('versionBadge');
-      const dlWin = document.getElementById('dlWin');
-      const dlMac = document.getElementById('dlMac');
-      const dlMeta = document.getElementById('dlMeta');
-      const navGithub = document.getElementById('navGithub');
-      const footGithub = document.getElementById('footGithub');
+    /* 1. Google Antigravity-style Interactive Multicolor Radial Particle Burst */
+    (function initHeroCanvas() {
+      const canvas = document.getElementById('heroParticles');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const colors = ['#3279f9', '#4285f4', '#34c759', '#fbbc05', '#ea4335', '#9334e6'];
+      let w = 0, h = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let mx = 0.5, my = 0.5;
+      const particles = [];
 
-      if (!repo) {
-        const showPending = (e) => {
-          e.preventDefault();
-          alert('安装包即将同步至 GitHub Releases，发布完成后此处将自动提供一键直链下载。');
-        };
-        dlWin.addEventListener('click', showPending);
-        dlMac.addEventListener('click', showPending);
-        return;
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        w = rect.width;
+        h = rect.height;
+        canvas.width = w * dpr;
+        canvas.height = h * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
 
-      const repoUrl = 'https://github.com/' + repo;
-      const releasesUrl = repoUrl + '/releases/latest';
-      navGithub.href = repoUrl;
-      footGithub.href = repoUrl;
-      dlWin.href = releasesUrl;
-      dlMac.href = releasesUrl;
+      function seed() {
+        particles.length = 0;
+        const count = Math.min(130, Math.max(70, Math.floor((w * h) / 9000)));
+        for (let i = 0; i < count; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const ring = 0.24 + Math.random() * 0.44;
+          particles.push({
+            angle,
+            ring,
+            speed: (Math.random() * 0.0014 + 0.0005) * (Math.random() > 0.5 ? 1 : -1),
+            drift: Math.random() * Math.PI * 2,
+            len: 5 + Math.random() * 9,
+            thick: 1.8 + Math.random() * 1.6,
+            color: colors[i % colors.length],
+            alpha: 0.35 + Math.random() * 0.5,
+          });
+        }
+      }
+
+      window.addEventListener('mousemove', (e) => {
+        mx = e.clientX / Math.max(1, window.innerWidth);
+        my = e.clientY / Math.max(1, window.innerHeight);
+      }, { passive: true });
+
+      resize();
+      seed();
+      window.addEventListener('resize', () => { resize(); seed(); });
+
+      function tick(t) {
+        ctx.clearRect(0, 0, w, h);
+        const cx = w * (0.5 + (mx - 0.5) * 0.04);
+        const cy = h * (0.48 + (my - 0.5) * 0.04);
+        const rxBase = Math.max(w, h) * 0.62;
+        const ryBase = Math.max(w * 0.42, h * 0.58);
+
+        for (const p of particles) {
+          p.angle += p.speed;
+          const pulse = 1 + Math.sin(t * 0.0012 + p.drift) * 0.045;
+          const x = cx + Math.cos(p.angle) * rxBase * p.ring * pulse;
+          const y = cy + Math.sin(p.angle) * ryBase * p.ring * pulse;
+          const rot = Math.atan2(y - cy, x - cx);
+
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(rot);
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.roundRect(-p.len / 2, -p.thick / 2, p.len, p.thick, p.thick / 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        requestAnimationFrame(tick);
+      }
+      requestAnimationFrame(tick);
+    })();
+
+    /* 2. Bottom Dark Card Starfield Canvas */
+    (function initStarfield() {
+      const canvas = document.getElementById('starfieldCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let w = 0, h = 0;
+      const stars = [];
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        w = canvas.width = rect.width;
+        h = canvas.height = rect.height;
+        stars.length = 0;
+        for (let i = 0; i < 110; i++) {
+          stars.push({
+            x: Math.random() * w,
+            y: Math.random() * h,
+            r: 0.7 + Math.random() * 1.4,
+            a: 0.15 + Math.random() * 0.55,
+            p: Math.random() * Math.PI * 2,
+          });
+        }
+      }
+      resize();
+      window.addEventListener('resize', resize);
+      function draw(t) {
+        ctx.clearRect(0, 0, w, h);
+        for (const s of stars) {
+          ctx.fillStyle = 'rgba(255,255,255,' + (s.a * (0.65 + 0.35 * Math.sin(t * 0.0015 + s.p))).toFixed(2) + ')';
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        requestAnimationFrame(draw);
+      }
+      requestAnimationFrame(draw);
+    })();
+
+    /* 3. Dynamic Live Sync with Unified Hub API & GitHub Releases */
+    (async function syncLiveMeta() {
+      const cfg = window.CK_SITE_CONFIG || {};
+      const repo = (cfg.githubRepo || 'WX9988/CleanKeeper').trim();
+      const setLinks = (winUrl, macUrl, tag) => {
+        if (winUrl) {
+          document.getElementById('heroWin').href = winUrl;
+          document.getElementById('bottomWin').href = winUrl;
+        }
+        if (macUrl) {
+          document.getElementById('heroMac').href = macUrl;
+          document.getElementById('bottomMac').href = macUrl;
+        }
+        if (tag) {
+          document.getElementById('announceText').textContent =
+            'CleanKeeper ' + tag + ' 正式开源发布 · Windows 与 macOS 双端免费下载';
+        }
+      };
 
       try {
-        const res = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
-        if (!res.ok) return;
-        const rel = await res.json();
-        const tag = rel.tag_name || ('v' + (cfg.version || '1.0.0'));
-        versionBadge.textContent = 'MIT 开源 · 永久免费 · ' + tag;
-        const assets = Array.isArray(rel.assets) ? rel.assets : [];
-        const winAsset = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
-        const macAsset = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
-        if (winAsset && winAsset.browser_download_url) dlWin.href = winAsset.browser_download_url;
-        if (macAsset && macAsset.browser_download_url) dlMac.href = macAsset.browser_download_url;
-        dlMeta.textContent = '最新版本 ' + tag + ' · 支持 Windows 10/11 与 macOS · 全部代码在 GitHub 公开可审计';
+        const res = await fetch('/api/app-config?app_id=cleankeeper');
+        if (res.ok) {
+          const data = await res.json();
+          const c = data.config || {};
+          if (c.community_title) document.getElementById('commTitle').textContent = c.community_title;
+          if (c.community_slogan) {
+            document.getElementById('commSlogan').textContent =
+              c.community_slogan + '。在这里分享 Claude / Cursor 实战经验、防封配置心得与更多开源 AI 工具。';
+          }
+          if (c.community_qr_url) document.getElementById('commQrImg').src = c.community_qr_url;
+          setLinks(c.win_download_url, c.mac_download_url, c.latest_version ? 'v' + c.latest_version.replace(/^v/i, '') : '');
+        }
+      } catch (_) {}
+
+      try {
+        const relRes = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
+        if (relRes.ok) {
+          const rel = await relRes.json();
+          const assets = Array.isArray(rel.assets) ? rel.assets : [];
+          const winAsset = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
+          const macAsset = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
+          setLinks(
+            winAsset?.browser_download_url || rel.html_url,
+            macAsset?.browser_download_url || rel.html_url,
+            rel.tag_name
+          );
+          if (rel.html_url) document.getElementById('announceLink').href = rel.html_url;
+        }
       } catch (_) {}
     })();
   </script>
