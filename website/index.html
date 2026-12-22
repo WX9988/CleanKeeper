@@ -140,12 +140,12 @@
 
     .hero {
       position: relative;
-      min-height: min(80vh, 720px);
+      min-height: clamp(560px, calc(100vh - 108px), 780px);
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      padding: 68px 0 56px;
+      padding: 48px 0 52px;
     }
     #antigravityCanvas {
       position: absolute;
@@ -199,12 +199,12 @@
       animation: heroUp 0.9s var(--ease) 0.06s both;
     }
     .hero-sub {
-      font-size: clamp(15px, 1.45vw, 17.5px);
+      font-size: clamp(15px, 1.4vw, 17px);
       line-height: 1.65;
       color: #5f6368;
       font-weight: 400;
       margin-bottom: 36px;
-      max-width: 560px;
+      max-width: 680px;
       animation: heroUp 0.9s var(--ease) 0.12s both;
     }
     .hero-actions {
@@ -921,7 +921,7 @@
         <span>CleanKeeper</span>
       </div>
       <h1>纯净网络守护<br />让 AI 连接零泄露</h1>
-      <p class="hero-sub">专为 Claude、Orca、Cursor 打造的开源防封守护工具，代理异常毫秒级熔断。</p>
+      <p class="hero-sub">专为 Claude、Orca、Cursor 打造的开源防封守护 · 代理异常毫秒熔断</p>
       <div class="hero-actions">
         <a id="heroWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-black pill-lg">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
