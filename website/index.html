@@ -26,7 +26,7 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body {
-      font-family: "Google Sans", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-family: "PingFang SC", "SF Pro Display", "Segoe UI Variable Display", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
       background: var(--bg);
       color: var(--ink);
       -webkit-font-smoothing: antialiased;
@@ -140,12 +140,12 @@
 
     .hero {
       position: relative;
-      min-height: min(90vh, 840px);
+      min-height: min(80vh, 720px);
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      padding: 56px 0 64px;
+      padding: 68px 0 56px;
     }
     #antigravityCanvas {
       position: absolute;
@@ -159,8 +159,8 @@
     .hero-content {
       position: relative;
       z-index: 2;
-      max-width: 940px;
-      padding-inline: 20px;
+      max-width: 820px;
+      padding-inline: 24px;
       text-align: center;
       display: flex;
       flex-direction: column;
@@ -169,68 +169,62 @@
     .hero-logo-lockup {
       display: inline-flex;
       align-items: center;
-      gap: 10px;
-      font-size: 18px;
-      font-weight: 500;
-      letter-spacing: -0.02em;
-      margin-bottom: 24px;
-      animation: heroUp 0.9s var(--ease) both;
-    }
-    .hero-logo-lockup img { width: 32px; height: 32px; border-radius: 50%; }
-    .hero h1 {
-      font-size: clamp(46px, 6.8vw, 88px);
-      font-weight: 500;
-      line-height: 1.04;
-      letter-spacing: -0.042em;
-      margin-bottom: 36px;
+      gap: 14px;
+      font-size: clamp(24px, 2.5vw, 30px);
+      font-weight: 600;
+      letter-spacing: -0.025em;
       color: var(--ink);
-      animation: heroUp 1s var(--ease) 0.07s both;
+      margin-bottom: 28px;
+      animation: heroUp 0.8s var(--ease) both;
+    }
+    .hero-logo-wrap {
+      width: 54px;
+      height: 54px;
+      border-radius: 16px;
+      background: #fff;
+      border: 1px solid rgba(18, 19, 23, 0.08);
+      box-shadow: 0 10px 30px rgba(18, 19, 23, 0.08);
+      display: grid;
+      place-items: center;
+    }
+    .hero-logo-wrap img { width: 40px; height: 40px; border-radius: 50%; display: block; }
+    .hero h1 {
+      font-size: clamp(38px, 4.6vw, 62px);
+      font-weight: 600;
+      line-height: 1.24;
+      letter-spacing: 0.01em;
+      margin-bottom: 20px;
+      color: var(--ink);
+      text-wrap: balance;
+      animation: heroUp 0.9s var(--ease) 0.06s both;
+    }
+    .hero-sub {
+      font-size: clamp(15px, 1.45vw, 17.5px);
+      line-height: 1.65;
+      color: #5f6368;
+      font-weight: 400;
+      margin-bottom: 36px;
+      max-width: 560px;
+      animation: heroUp 0.9s var(--ease) 0.12s both;
     }
     .hero-actions {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
-      gap: 12px;
-      margin-bottom: 34px;
-      animation: heroUp 1s var(--ease) 0.14s both;
+      gap: 14px;
+      margin-bottom: 30px;
+      animation: heroUp 0.9s var(--ease) 0.18s both;
     }
-    .hero-glass {
+    .hero-scroll-hint {
       display: inline-flex;
       align-items: center;
-      gap: 12px;
-      padding: 8px 10px 8px 16px;
-      border-radius: 9999px;
-      background: rgba(255, 255, 255, 0.84);
-      backdrop-filter: blur(16px);
-      -webkit-backdrop-filter: blur(16px);
-      border: 1px solid rgba(18, 19, 23, 0.1);
-      font-size: 13.5px;
-      color: var(--ink-2);
-      transition: all .28s var(--ease);
-      animation: heroUp 1s var(--ease) 0.21s both;
-      box-shadow: 0 8px 24px rgba(18, 19, 23, 0.04);
-    }
-    .hero-glass:hover {
-      background: #fff;
-      border-color: rgba(18, 19, 23, 0.22);
-      transform: translateY(-2px);
-      box-shadow: 0 14px 32px rgba(18, 19, 23, 0.08);
-    }
-    .g-dots { display: inline-flex; gap: 5px; }
-    .g-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
-    .glass-go {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: var(--surface);
-      border: 1px solid var(--line);
-      display: grid;
-      place-items: center;
-      color: var(--ink);
+      gap: 6px;
       font-size: 13px;
-      transition: transform .24s var(--ease);
+      color: var(--ink-3);
+      transition: color .2s, transform .2s;
+      animation: heroUp 0.9s var(--ease) 0.24s both;
     }
-    .hero-glass:hover .glass-go { transform: translateX(2px); }
+    .hero-scroll-hint:hover { color: var(--ink); transform: translateY(2px); }
     @keyframes heroUp {
       from { opacity: 0; transform: translateY(28px); }
       to { opacity: 1; transform: translateY(0); }
@@ -923,27 +917,22 @@
     <canvas id="antigravityCanvas"></canvas>
     <div class="hero-content">
       <div class="hero-logo-lockup">
-        <img src="./assets/logo.png" alt="CleanKeeper" />
+        <span class="hero-logo-wrap"><img src="./assets/logo.png" alt="CleanKeeper" /></span>
         <span>CleanKeeper</span>
       </div>
-      <h1>网络纯净守护，<br />零泄露安心创作</h1>
+      <h1>纯净网络守护<br />让 AI 连接零泄露</h1>
+      <p class="hero-sub">专为 Claude、Orca、Cursor 打造的开源防封守护工具，代理异常毫秒级熔断。</p>
       <div class="hero-actions">
         <a id="heroWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-black pill-lg">
-          下载 Windows 版 ↓
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>下载 Windows 版</span>
         </a>
         <a id="heroMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-soft pill-lg">
-          下载 macOS 版
+          <span>下载 macOS 版</span>
         </a>
       </div>
-      <a href="#demo" class="hero-glass">
-        <span class="g-dots">
-          <i style="background:#4285f4"></i>
-          <i style="background:#34c759"></i>
-          <i style="background:#fbbc05"></i>
-          <i style="background:#ea4335"></i>
-        </span>
-        <span>专为 Claude、Orca、Cursor 打造 · MIT 开源免费</span>
-        <span class="glass-go">→</span>
+      <a href="#demo" class="hero-scroll-hint">
+        <span>下滑体验实时熔断演示 ↓</span>
       </a>
     </div>
   </section>
@@ -1151,8 +1140,8 @@
     <div class="split-box reveal reveal-d1">
       <div class="split-inner">
         <span class="micro-tag">开源共创生态</span>
-        <h3>CleanKeeper & 灵犀提词</h3>
-        <p>希望更多国内小伙伴用好 AI 工具，做出属于自己的一份事业。</p>
+        <h3>AI 开发者交流社群</h3>
+        <p>希望更多国内小伙伴用好 AI 工具，分享防封实践，做出属于自己的一份事业。</p>
         <a href="#community" class="pill pill-soft">加入交流社群</a>
       </div>
     </div>
@@ -1168,7 +1157,7 @@
             <span class="chip active">✓ 全部交流</span>
             <span class="chip">Claude 防封</span>
             <span class="chip">AI Agent 实战</span>
-            <span class="chip">灵犀提词</span>
+            <span class="chip">代理分流配置</span>
             <span class="chip">开源共建</span>
           </div>
           <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener" class="pill pill-black">前往 GitHub 仓库 ↗</a>
@@ -1274,15 +1263,7 @@
       let w = 0, h = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
       const mouse = { x: -9999, y: -9999, active: false };
       const pts = [];
-
-      function spatialColor(xRatio) {
-        if (xRatio < 0.28) return '#3b6df6';
-        if (xRatio < 0.45) return '#6366f1';
-        if (xRatio < 0.6) return '#9353d3';
-        if (xRatio < 0.76) return '#e14d5c';
-        if (xRatio < 0.9) return '#f59e0b';
-        return '#fbbc05';
-      }
+      const colors = ['#4285f4', '#5b8ff9', '#7baaf7', '#8ab4f8', '#9aa0a6', '#a5b4fc'];
 
       function setup() {
         const rect = canvas.parentElement.getBoundingClientRect();
@@ -1290,23 +1271,26 @@
         canvas.width = w * dpr; canvas.height = h * dpr;
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         pts.length = 0;
-        const count = Math.min(310, Math.max(165, Math.floor((w * h) / 3600)));
-        const cx = w * 0.5, cy = h * 0.5;
+        const count = Math.min(92, Math.max(52, Math.floor((w * h) / 11500)));
+        const cx = w * 0.5, cy = h * 0.48;
+        const rx = Math.max(w * 0.52, 420);
+        const ry = Math.max(h * 0.58, 300);
         for (let i = 0; i < count; i++) {
-          const theta = Math.random() * Math.PI * 2;
-          const ring = 0.26 + Math.pow(Math.random(), 0.72) * 0.54;
-          const bx = cx + Math.cos(theta) * Math.max(w * 0.56, 360) * ring;
-          const by = cy + Math.sin(theta) * Math.max(h * 0.64, 280) * ring;
+          const theta = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+          const ring = 0.62 + Math.random() * 0.36;
+          const bx = cx + Math.cos(theta) * rx * ring;
+          const by = cy + Math.sin(theta) * ry * ring;
           pts.push({
             theta,
             ring,
             x: bx, y: by,
             vx: 0, vy: 0,
-            omega: (0.00038 + Math.random() * 0.00075) * (i % 3 === 0 ? -1 : 1),
+            omega: (0.00022 + Math.random() * 0.00038) * (i % 2 === 0 ? 1 : -1),
             phase: Math.random() * Math.PI * 2,
-            len: 5.5 + Math.random() * 10.5,
-            thick: 1.8 + Math.random() * 1.9,
-            alpha: 0.26 + Math.random() * 0.64,
+            len: 3.6 + Math.random() * 4.4,
+            thick: 1.7 + Math.random() * 1.1,
+            color: colors[i % colors.length],
+            alpha: 0.16 + Math.random() * 0.28,
           });
         }
       }
@@ -1324,41 +1308,46 @@
 
       function render(t) {
         ctx.clearRect(0, 0, w, h);
-        const cx = w * 0.5, cy = h * 0.5;
-        const rx = Math.max(w * 0.56, 360);
-        const ry = Math.max(h * 0.64, 280);
+        const cx = w * 0.5, cy = h * 0.48;
+        const rx = Math.max(w * 0.52, 420);
+        const ry = Math.max(h * 0.58, 300);
 
         for (const p of pts) {
           p.theta += p.omega;
-          const breathe = 1 + Math.sin(t * 0.0009 + p.phase) * 0.045;
+          const breathe = 1 + Math.sin(t * 0.00075 + p.phase) * 0.032;
           const tx = cx + Math.cos(p.theta) * rx * p.ring * breathe;
           const ty = cy + Math.sin(p.theta) * ry * p.ring * breathe;
 
-          p.vx += (tx - p.x) * 0.032;
-          p.vy += (ty - p.y) * 0.032;
+          p.vx += (tx - p.x) * 0.028;
+          p.vy += (ty - p.y) * 0.028;
 
           if (mouse.active) {
             const dx = p.x - mouse.x;
             const dy = p.y - mouse.y;
             const dist = Math.hypot(dx, dy);
-            if (dist < 165 && dist > 1) {
-              const force = Math.pow((165 - dist) / 165, 1.4) * 4.2;
+            if (dist < 150 && dist > 1) {
+              const force = Math.pow((150 - dist) / 150, 1.5) * 3.2;
               p.vx += (dx / dist) * force;
               p.vy += (dy / dist) * force;
             }
           }
 
-          p.vx *= 0.87;
-          p.vy *= 0.87;
+          p.vx *= 0.88;
+          p.vy *= 0.88;
           p.x += p.vx;
           p.y += p.vy;
 
-          const rot = Math.atan2(p.y - cy, p.x - cx) + Math.PI * 0.08;
+          const nx = (p.x - cx) / (rx * 0.52);
+          const ny = (p.y - cy) / (ry * 0.56);
+          const centerClear = Math.min(1, Math.max(0, (Math.hypot(nx, ny) - 0.88) / 0.35));
+          if (centerClear <= 0.02) continue;
+
+          const rot = Math.atan2(p.y - cy, p.x - cx);
           ctx.save();
           ctx.translate(p.x, p.y);
           ctx.rotate(rot);
-          ctx.globalAlpha = p.alpha;
-          ctx.fillStyle = spatialColor(Math.max(0, Math.min(1, p.x / (w || 1))));
+          ctx.globalAlpha = p.alpha * centerClear;
+          ctx.fillStyle = p.color;
           ctx.beginPath();
           ctx.roundRect(-p.len / 2, -p.thick / 2, p.len, p.thick, p.thick / 2);
           ctx.fill();
