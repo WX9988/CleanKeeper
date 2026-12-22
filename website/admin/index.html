@@ -3,1204 +3,198 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>统一多软件中台 · CleanKeeper & 灵犀提词</title>
+  <title>CleanKeeper Studio · 多软件统一中台</title>
   <link rel="icon" type="image/png" href="../assets/logo.png" />
+  <link rel="stylesheet" href="./admin.css" />
   <script src="../config.js"></script>
-  <style>
-    :root {
-      --bg: #f5f5f7;
-      --card: #ffffff;
-      --border: #e8e8ed;
-      --text: #1d1d1f;
-      --muted: #6e6e73;
-      --green: #34c759;
-      --blue: #4285f4;
-      --amber: #ff9500;
-      --red: #ff3b30;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      -webkit-font-smoothing: antialiased;
-      min-height: 100vh;
-    }
-    .hidden { display: none !important; }
-
-    /* Login */
-    .login-wrap {
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-    }
-    .login-card {
-      width: 100%;
-      max-width: 420px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 22px;
-      padding: 32px;
-      box-shadow: 0 10px 34px rgba(0,0,0,0.05);
-    }
-    .login-head {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      margin-bottom: 24px;
-    }
-    .login-head img { width: 46px; height: 46px; border-radius: 50%; margin-bottom: 10px; }
-    .login-head h1 { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; }
-    .login-head p { font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-    .field { margin-bottom: 12px; }
-    .field label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 5px; }
-    .field input, .field textarea, .field select {
-      width: 100%;
-      padding: 9px 12px;
-      border-radius: 11px;
-      border: 1px solid #dcdce2;
-      background: #fafbfd;
-      font-size: 13px;
-      color: var(--text);
-      font-family: inherit;
-      outline: none;
-    }
-    .field input:focus, .field textarea:focus { border-color: var(--green); background: #fff; }
-    .field textarea { min-height: 84px; resize: vertical; line-height: 1.5; }
-    .btn {
-      width: 100%;
-      padding: 11px 16px;
-      border-radius: 12px;
-      border: none;
-      font-size: 13.5px;
-      font-weight: 600;
-      cursor: pointer;
-      transition: opacity .15s, background .15s;
-    }
-    .btn-green { background: var(--green); color: #fff; }
-    .btn-green:hover { background: #2fb851; }
-    .btn-blue { background: var(--blue); color: #fff; }
-    .btn-blue:hover { background: #3374e0; }
-    .btn-ghost {
-      margin-top: 10px;
-      background: #f2f3f7;
-      color: var(--text);
-      border: 1px solid var(--border);
-    }
-    .btn-ghost:hover { background: #e8e9ef; }
-    .err-box {
-      margin-bottom: 12px;
-      padding: 9px 12px;
-      border-radius: 10px;
-      background: rgba(255,59,48,0.09);
-      color: #c92a22;
-      font-size: 12px;
-      line-height: 1.5;
-    }
-
-    /* Topbar */
-    .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 30;
-      background: rgba(255,255,255,0.9);
-      backdrop-filter: blur(16px);
-      border-bottom: 1px solid var(--border);
-    }
-    .topbar-inner {
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 11px 24px;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .top-left { display: flex; align-items: center; gap: 10px; }
-    .top-left img { width: 28px; height: 28px; border-radius: 50%; }
-    .top-title { font-size: 15px; font-weight: 700; letter-spacing: -0.02em; }
-    .demo-tag {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: rgba(255,149,0,0.14);
-      color: #b86200;
-    }
-    .top-center { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .seg {
-      display: inline-flex;
-      background: #ececf1;
-      padding: 3px;
-      border-radius: 10px;
-      gap: 2px;
-    }
-    .seg button {
-      border: none;
-      background: transparent;
-      padding: 5px 12px;
-      border-radius: 8px;
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--muted);
-      cursor: pointer;
-    }
-    .seg button.active {
-      background: #fff;
-      color: var(--text);
-      box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-    }
-    .add-app-btn {
-      padding: 6px 11px;
-      border-radius: 9px;
-      border: 1px dashed #c8c8d2;
-      background: #fff;
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--blue);
-      cursor: pointer;
-    }
-    .add-app-btn:hover { background: rgba(66,133,244,0.06); border-color: var(--blue); }
-    .top-actions { display: flex; align-items: center; gap: 8px; }
-    .sm-btn {
-      padding: 6px 12px;
-      border-radius: 10px;
-      border: 1px solid var(--border);
-      background: #fff;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--text);
-      cursor: pointer;
-    }
-    .sm-btn:hover { background: #f5f5f7; }
-
-    .main {
-      max-width: 1200px;
-      margin: 0 auto;
-      padding: 22px 24px 48px;
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
-    }
-    .subbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-    }
-    .kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(6, 1fr);
-      gap: 14px;
-    }
-    .kpi {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-    }
-    .kpi-label { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
-    .kpi-val {
-      font-size: 26px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      font-variant-numeric: tabular-nums;
-    }
-    .kpi-sub { font-size: 11px; color: #86868b; margin-top: 4px; }
-
-    .row-2 {
-      display: grid;
-      grid-template-columns: 1.55fr 1fr;
-      gap: 16px;
-    }
-    .panel {
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 18px;
-      padding: 20px;
-    }
-    .panel-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      margin-bottom: 16px;
-      gap: 10px;
-    }
-    .panel-head h3 { font-size: 14.5px; font-weight: 600; }
-    .panel-head span { font-size: 12px; color: #86868b; }
-
-    .chart-wrap {
-      height: 205px;
-      display: flex;
-      align-items: flex-end;
-      gap: 8px;
-      padding-top: 12px;
-    }
-    .bar-col {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      height: 100%;
-      justify-content: flex-end;
-      gap: 6px;
-    }
-    .bar-pair {
-      width: 100%;
-      height: 160px;
-      display: flex;
-      align-items: flex-end;
-      justify-content: center;
-      gap: 3px;
-    }
-    .bar {
-      width: 44%;
-      max-width: 16px;
-      min-height: 3px;
-      border-radius: 5px 5px 2px 2px;
-    }
-    .bar-dau { background: var(--green); }
-    .bar-signup { background: var(--blue); }
-    .bar-date { font-size: 10px; color: #86868b; }
-    .legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); }
-    .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; margin-right: 5px; }
-
-    .dist-list { display: flex; flex-direction: column; gap: 12px; }
-    .dist-row-head { display: flex; justify-content: space-between; font-size: 12.5px; margin-bottom: 5px; }
-    .dist-track { height: 7px; border-radius: 999px; background: #ececf1; overflow: hidden; }
-    .dist-fill { height: 100%; border-radius: 999px; }
-
-    .tables-grid {
-      display: grid;
-      grid-template-columns: 1fr 1.25fr;
-      gap: 16px;
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-    th {
-      text-align: left;
-      font-weight: 600;
-      color: var(--muted);
-      padding: 8px 10px;
-      border-bottom: 1px solid var(--border);
-      font-size: 11.5px;
-    }
-    td { padding: 9px 10px; border-bottom: 1px solid #f2f2f6; }
-    tr:last-child td { border-bottom: none; }
-    .pill {
-      display: inline-block;
-      padding: 2px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 500;
-      background: #f2f3f7;
-      color: #515154;
-    }
-    .pill-green { background: rgba(52,199,89,0.12); color: #1f8b3c; }
-    .pill-blue { background: rgba(66,133,244,0.12); color: #2563eb; }
-
-    /* Config panel */
-    .cfg-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 16px;
-    }
-    .form-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-    .switch-row {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 0;
-      border-bottom: 1px solid #f2f2f6;
-      font-size: 13px;
-    }
-    .switch-row:last-child { border-bottom: none; }
-    .switch-row input[type="checkbox"] {
-      width: 18px;
-      height: 18px;
-      accent-color: var(--green);
-      cursor: pointer;
-    }
-    .qr-preview-box {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-      padding: 12px;
-      border-radius: 14px;
-      background: #f7f8fa;
-      border: 1px solid var(--border);
-      margin-bottom: 12px;
-    }
-    .qr-preview-box img {
-      width: 72px;
-      height: 72px;
-      border-radius: 10px;
-      object-fit: cover;
-      background: #fff;
-      border: 1px solid var(--border);
-    }
-    .save-bar {
-      position: sticky;
-      bottom: 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 20px;
-      border-radius: 16px;
-      background: rgba(255,255,255,0.95);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      box-shadow: 0 8px 30px rgba(0,0,0,0.08);
-    }
-    .toast {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: #1f8b3c;
-    }
-
-    /* Modal */
-    .modal-mask {
-      position: fixed;
-      inset: 0;
-      z-index: 60;
-      background: rgba(0,0,0,0.42);
-      backdrop-filter: blur(3px);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .modal-card {
-      width: 100%;
-      max-width: 440px;
-      background: #fff;
-      border-radius: 20px;
-      padding: 24px;
-      border: 1px solid var(--border);
-      box-shadow: 0 18px 50px rgba(0,0,0,0.16);
-    }
-    .modal-card h3 { font-size: 16px; font-weight: 700; margin-bottom: 14px; }
-    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
-    .modal-actions button { width: auto; padding: 9px 18px; }
-
-    @media (max-width: 1024px) {
-      .kpi-grid { grid-template-columns: repeat(3, 1fr); }
-      .row-2, .tables-grid, .cfg-grid { grid-template-columns: 1fr; }
-    }
-    @media (max-width: 600px) {
-      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
-      .form-2 { grid-template-columns: 1fr; }
-    }
-  </style>
 </head>
 <body>
-  <div id="loginView" class="login-wrap">
+  <div id="loginView" class="login-shell">
     <div class="login-card">
-      <div class="login-head">
-        <img src="../assets/logo.png" alt="CleanKeeper" />
-        <h1>统一多软件管理中台</h1>
-        <p>CleanKeeper · 灵犀提词 · 独立配置与热更新中心</p>
+      <div class="login-brand">
+        <span class="brand-badge"><img src="../assets/logo.png" alt="Logo" /></span>
+        <div>
+          <h1>统一软件中台</h1>
+          <p>多产品账号 · 会员卡密 · 发信与数据控制台</p>
+        </div>
       </div>
-
-      <div id="loginErr" class="err-box hidden"></div>
-
-      <form id="loginForm">
+      <div id="loginErr" class="alert alert-err hidden"></div>
+      <form id="loginForm" class="form-stack">
         <div class="field">
           <label>管理员邮箱</label>
-          <input id="adminEmail" type="email" required placeholder="输入你的管理员邮箱" />
+          <input id="loginEmail" type="email" value="wang003911@gmail.com" autocomplete="username" required />
         </div>
         <div class="field">
-          <label>管理员密码</label>
-          <input id="adminPass" type="password" required placeholder="输入后台管理密码" />
+          <label>登录密码</label>
+          <input id="loginPass" type="password" placeholder="请输入管理员密码" autocomplete="current-password" required />
         </div>
-        <button id="loginBtn" type="submit" class="btn btn-green">登录统一中台</button>
-        <button id="demoBtn" type="button" class="btn btn-ghost">体验预览模式（可体验独立配置与热更新）</button>
+        <button id="loginBtn" type="submit" class="btn btn-primary btn-full">进入控制台</button>
       </form>
-    </div>
-  </div>
-
-  <div id="dashView" class="hidden">
-    <div class="topbar">
-      <div class="topbar-inner">
-        <div class="top-left">
-          <img src="../assets/logo.png" alt="CleanKeeper" />
-          <span class="top-title">多软件统一中台</span>
-          <span id="demoTag" class="demo-tag hidden">预览模式</span>
-        </div>
-
-        <div class="top-center">
-          <div id="appTabs" class="seg"></div>
-          <button id="openAddAppBtn" class="add-app-btn">+ 添加应用</button>
-        </div>
-
-        <div class="top-actions">
-          <button id="changePwdBtn" class="sm-btn">修改密码</button>
-          <button id="refreshBtn" class="sm-btn">刷新</button>
-          <button id="logoutBtn" class="sm-btn">退出</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="main">
-      <div class="subbar">
-        <div class="seg" id="viewModeTabs">
-          <button data-mode="analytics" class="active">数据看板</button>
-          <button data-mode="config">应用独立配置（发件 / 模板 / 二维码 / 更新）</button>
-        </div>
-        <div class="seg" id="dayTabs">
-          <button data-days="7">7天</button>
-          <button data-days="14" class="active">14天</button>
-          <button data-days="30">30天</button>
-        </div>
-      </div>
-
-      <!-- Analytics Mode -->
-      <div id="analyticsSection" style="display:flex;flex-direction:column;gap:18px;">
-        <div class="kpi-grid">
-          <div class="kpi">
-            <div class="kpi-label">独立注册用户</div>
-            <div id="kpiUsers" class="kpi-val">0</div>
-            <div class="kpi-sub">按应用独立隔离</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">今日新增注册</div>
-            <div id="kpiToday" class="kpi-val" style="color:var(--green)">0</div>
-            <div class="kpi-sub">自然日新增</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">24h 活跃设备</div>
-            <div id="kpiDau" class="kpi-val" style="color:var(--blue)">0</div>
-            <div class="kpi-sub">去重安装 ID</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">7 日活跃设备</div>
-            <div id="kpiWau" class="kpi-val">0</div>
-            <div class="kpi-sub">近 7 天 WAU</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">累计独立设备</div>
-            <div id="kpiInstalls" class="kpi-val">0</div>
-            <div class="kpi-sub">历史累计安装</div>
-          </div>
-          <div class="kpi">
-            <div class="kpi-label">近 7 日启动次数</div>
-            <div id="kpiOpens" class="kpi-val">0</div>
-            <div class="kpi-sub">app_open 汇总</div>
-          </div>
-        </div>
-
-        <div class="row-2">
-          <div class="panel">
-            <div class="panel-head">
-              <h3>活跃设备与新增用户趋势</h3>
-              <div class="legend">
-                <span><i style="background:var(--green)"></i>活跃设备</span>
-                <span><i style="background:var(--blue)"></i>新增注册</span>
-              </div>
-            </div>
-            <div id="trendChart" class="chart-wrap"></div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h3>系统平台与客户端版本</h3>
-              <span id="filterHint">全部应用</span>
-            </div>
-            <div id="platformDist" class="dist-list" style="margin-bottom:20px;"></div>
-            <div style="border-top:1px solid var(--border);padding-top:16px;">
-              <div style="font-size:12.5px;font-weight:600;margin-bottom:10px;color:var(--muted);">版本分布</div>
-              <div id="versionDist" class="dist-list"></div>
-            </div>
-          </div>
-        </div>
-
-        <div class="tables-grid">
-          <div class="panel">
-            <div class="panel-head">
-              <h3>最新注册用户</h3>
-              <span>最近 25 条</span>
-            </div>
-            <div style="overflow-x:auto;">
-              <table>
-                <thead><tr><th>邮箱</th><th>昵称</th><th>所属应用</th><th>注册时间</th></tr></thead>
-                <tbody id="usersTbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h3>最近活跃事件</h3>
-              <span>最近 30 条</span>
-            </div>
-            <div style="overflow-x:auto;">
-              <table>
-                <thead><tr><th>应用</th><th>事件</th><th>平台</th><th>版本</th><th>时间</th></tr></thead>
-                <tbody id="eventsTbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Per-App Independent Config Mode -->
-      <div id="configSection" class="hidden" style="display:flex;flex-direction:column;gap:16px;">
-        <div class="cfg-grid">
-          <div class="panel">
-            <div class="panel-head">
-              <h3>品牌与独立发件邮箱</h3>
-              <span id="cfgAppIdBadge" class="pill pill-green">cleankeeper</span>
-            </div>
-            <div class="form-2">
-              <div class="field">
-                <label>软件名称</label>
-                <input id="fAppName" type="text" />
-              </div>
-              <div class="field">
-                <label>品牌副标题</label>
-                <input id="fBrandSub" type="text" placeholder="如：网络纯净守护工具" />
-              </div>
-            </div>
-            <div class="form-2">
-              <div class="field">
-                <label>发件人名称（显示在收件箱）</label>
-                <input id="fSenderName" type="text" placeholder="如：灵犀提词 安全验证" />
-              </div>
-              <div class="field">
-                <label>独立发件邮箱（留空用全局默认）</label>
-                <input id="fSenderEmail" type="email" placeholder="noreply@yourdomain.com" />
-              </div>
-            </div>
-            <div class="field">
-              <label>独立 Resend API Key（可选，留空共用默认通道）</label>
-              <input id="fResendKey" type="password" placeholder="re_xxxx（不修改请留空）" />
-            </div>
-            <div style="display:flex;gap:8px;align-items:center;">
-              <input id="testMailTo" type="email" placeholder="输入测试收件邮箱，验证发信样式" style="flex:1;padding:8px 11px;border-radius:10px;border:1px solid #dcdce2;font-size:12.5px;" />
-              <button id="sendTestMailBtn" type="button" class="sm-btn" style="color:var(--blue);border-color:rgba(66,133,244,0.35);">发测试邮件</button>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h3>独立邮件模板 & 验证码防刷</h3>
-              <span style="font-size:11.5px;color:var(--muted);">支持 {{CODE}} 占位符</span>
-            </div>
-            <div class="field">
-              <label>注册验证码邮件标题</label>
-              <input id="fSignupSub" type="text" />
-            </div>
-            <div class="field">
-              <label>重置密码邮件标题</label>
-              <input id="fResetSub" type="text" />
-            </div>
-            <div class="form-2">
-              <div class="field">
-                <label>重发冷却（秒）</label>
-                <input id="fCooldown" type="number" min="15" max="300" />
-              </div>
-              <div class="field">
-                <label>单邮箱每小时上限（次）</label>
-                <input id="fHourlyLimit" type="number" min="1" max="30" />
-              </div>
-            </div>
-            <div class="switch-row">
-              <span>强制 Cloudflare Turnstile 无感人机校验</span>
-              <input id="fTurnstile" type="checkbox" />
-            </div>
-            <div class="switch-row">
-              <span>拦截临时 / 一次性垃圾邮箱</span>
-              <input id="fBlockDisp" type="checkbox" />
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h3>社群二维码 & 启动公告（免打包热更新）</h3>
-              <span class="pill pill-blue">保存即全网生效</span>
-            </div>
-            <div class="qr-preview-box">
-              <img id="qrPreviewImg" src="../assets/community-qr.png" alt="社群二维码" />
-              <div style="flex:1;">
-                <div style="font-size:12.5px;font-weight:600;margin-bottom:4px;">社群二维码图片</div>
-                <div style="font-size:11.5px;color:var(--muted);margin-bottom:8px;">支持填图片链接，或直接本地选图上传（自动同步至客户端）</div>
-                <label class="sm-btn" style="display:inline-block;cursor:pointer;">
-                  选择本地二维码图片
-                  <input id="qrFileInput" type="file" accept="image/*" style="display:none;" />
-                </label>
-              </div>
-            </div>
-            <div class="field">
-              <label>二维码链接 / Base64</label>
-              <input id="fQrUrl" type="text" placeholder="/assets/community-qr.png 或 https://..." />
-            </div>
-            <div class="form-2">
-              <div class="field">
-                <label>社群标题</label>
-                <input id="fCommTitle" type="text" />
-              </div>
-              <div class="field">
-                <label>社群标语</label>
-                <input id="fCommSlogan" type="text" />
-              </div>
-            </div>
-            <div class="switch-row">
-              <span>启用启动弹窗云端公告</span>
-              <input id="fAnnEnabled" type="checkbox" />
-            </div>
-            <div class="field" style="margin-top:8px;">
-              <label>公告标题</label>
-              <input id="fAnnTitle" type="text" placeholder="如：v1.0.1 新版本上线通知" />
-            </div>
-            <div class="field">
-              <label>公告正文</label>
-              <textarea id="fAnnBody" placeholder="输入推送给该软件用户的公告内容..."></textarea>
-            </div>
-          </div>
-
-          <div class="panel">
-            <div class="panel-head">
-              <h3>版本更新与双端下载地址</h3>
-              <span>客户端「检查更新」自动读取</span>
-            </div>
-            <div class="field">
-              <label>最新版本号</label>
-              <input id="fVersion" type="text" placeholder="1.0.0" />
-            </div>
-            <div class="field">
-              <label>Windows 安装包下载地址 (.exe)</label>
-              <input id="fWinUrl" type="url" placeholder="https://github.com/.../releases/download/..." />
-            </div>
-            <div class="field">
-              <label>macOS 安装包下载地址 (.dmg)</label>
-              <input id="fMacUrl" type="url" placeholder="https://github.com/.../releases/download/..." />
-            </div>
-            <div class="field">
-              <label>更新说明（Release Notes）</label>
-              <textarea id="fReleaseNotes" placeholder="1. 新增冷启动防泄露锁..."></textarea>
-            </div>
-          </div>
-        </div>
-
-        <div class="save-bar">
-          <div id="cfgToast" class="toast">修改后点击右侧保存，无需重新打包软件即可对所有用户生效</div>
-          <button id="saveCfgBtn" type="button" class="btn btn-green" style="width:auto;padding:10px 26px;">保存当前应用独立配置</button>
-        </div>
+      <div class="login-foot">
+        <a href="../">← 返回官网首页</a>
+        <span>Zero-Secret Edge Hub</span>
       </div>
     </div>
   </div>
 
-  <!-- Change Admin Password Modal -->
-  <div id="pwdModal" class="modal-mask hidden">
-    <div class="modal-card">
-      <h3>修改中台管理员密码</h3>
-      <div class="field">
-        <label>当前密码</label>
-        <input id="oldAdminPwd" type="password" placeholder="输入当前管理员密码" />
+  <div id="appShell" class="shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sb-top">
+        <div class="ws-picker">
+          <div class="ws-logo"><img src="../assets/logo.png" alt="Logo" /></div>
+          <div class="ws-select-wrap">
+            <span class="ws-label">当前视角</span>
+            <select id="globalAppSelect" aria-label="切换应用视角"></select>
+          </div>
+        </div>
+        <button id="btnCollapse" type="button" class="icon-btn" title="折叠侧边栏 ([)">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+        </button>
       </div>
-      <div class="field">
-        <label>新密码（至少 8 位）</label>
-        <input id="newAdminPwd" type="password" placeholder="输入新的管理员密码" />
+
+      <nav class="sb-nav" id="sbNav">
+        <div class="nav-group">
+          <div class="nav-group-title">数据洞察</div>
+          <button class="nav-item active" data-tab="overview">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
+            <span>全局数据大盘</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">用户与商业化</div>
+          <button class="nav-item" data-tab="users">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>用户与会员</span>
+          </button>
+          <button class="nav-item" data-tab="billing">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M6 3h12l4 6-10 13L2 9Z"/><path d="M2 9h20"/></svg>
+            <span>套餐与卡密</span>
+          </button>
+          <button class="nav-item" data-tab="orders">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+            <span>订单流水</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">应用与触达</div>
+          <button class="nav-item" data-tab="apps">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+            <span>应用与发版</span>
+          </button>
+          <button class="nav-item" data-tab="email">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+            <span>邮件模板工坊</span>
+          </button>
+          <button class="nav-item" data-tab="community">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>
+            <span>公告与社群</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-title">风控与底座</div>
+          <button class="nav-item" data-tab="security">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            <span>风控与审计日志</span>
+          </button>
+          <button class="nav-item" data-tab="settings">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>全局与接入台</span>
+          </button>
+        </div>
+      </nav>
+
+      <div class="sb-foot">
+        <button id="btnAddAppQuick" type="button" class="btn btn-soft btn-sm btn-full">+ 接入新软件</button>
+        <div class="admin-chip">
+          <div class="admin-av">管</div>
+          <div class="admin-meta">
+            <strong id="adminEmailDisplay">管理员</strong>
+            <span>超级管理员</span>
+          </div>
+          <button id="btnLogout" type="button" class="icon-btn" title="退出登录">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
+        </div>
       </div>
-      <div class="modal-actions">
-        <button id="cancelPwdBtn" type="button" class="sm-btn">取消</button>
-        <button id="confirmPwdBtn" type="button" class="btn btn-green">确认修改</button>
-      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="tb-left">
+          <button id="btnMobileMenu" type="button" class="icon-btn mobile-only" aria-label="菜单">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          </button>
+          <div class="breadcrumb">
+            <span class="bc-root">Studio</span>
+            <span class="bc-sep">/</span>
+            <strong id="pageTitle">全局数据大盘</strong>
+          </div>
+          <span id="scopeBadge" class="scope-pill">全部软件汇总</span>
+        </div>
+
+        <div class="tb-right">
+          <button id="btnCmdOpen" type="button" class="cmd-trigger">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <span>快捷命令 / 搜索...</span>
+            <kbd>Ctrl K</kbd>
+          </button>
+          <div class="seg" id="rangeSeg">
+            <button type="button" data-days="7">7天</button>
+            <button type="button" data-days="14" class="active">14天</button>
+            <button type="button" data-days="30">30天</button>
+          </div>
+          <button id="btnTheme" type="button" class="icon-btn" title="切换浅色 / 深色主题">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+          <button id="btnRefresh" type="button" class="icon-btn" title="刷新当前数据">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+          <a href="../" target="_blank" class="btn btn-soft btn-sm">官网 ↗</a>
+        </div>
+      </header>
+
+      <main id="viewRoot" class="content"></main>
     </div>
   </div>
 
-  <!-- Add New App Modal -->
-  <div id="addAppModal" class="modal-mask hidden">
-    <div class="modal-card">
-      <h3>添加新软件到统一中台</h3>
-      <div class="field">
-        <label>应用唯一 ID（英文/数字，例如 mytool）</label>
-        <input id="newAppId" type="text" placeholder="例如：prompt_studio" />
+  <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
+  <aside id="drawer" class="drawer hidden" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h3 id="drawerTitle">详情</h3>
+        <p id="drawerSub"></p>
       </div>
-      <div class="field">
-        <label>软件名称</label>
-        <input id="newAppName" type="text" placeholder="例如：AI 剪辑助手" />
+      <button id="drawerClose" type="button" class="icon-btn">✕</button>
+    </div>
+    <div id="drawerBody" class="drawer-body"></div>
+  </aside>
+
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h3 id="modalTitle">操作</h3>
+        <button id="modalClose" type="button" class="icon-btn">✕</button>
       </div>
-      <div class="field">
-        <label>一句话简介</label>
-        <input id="newAppSub" type="text" placeholder="开源免费桌面效率工具" />
-      </div>
-      <div class="modal-actions">
-        <button id="cancelAddAppBtn" type="button" class="sm-btn">取消</button>
-        <button id="confirmAddAppBtn" type="button" class="btn btn-blue">确认创建</button>
-      </div>
+      <div id="modalBody" class="modal-body"></div>
     </div>
   </div>
 
-  <script>
-    (function () {
-      let adminToken = sessionStorage.getItem('ck_hub_admin_token') || '';
-      let isDemo = false;
-      let currentApp = 'all';
-      let currentDays = 14;
-      let viewMode = 'analytics';
-      let cachedApps = [];
+  <div id="cmdBackdrop" class="modal-backdrop hidden">
+    <div class="cmd-card" role="dialog" aria-modal="true">
+      <div class="cmd-head">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input id="cmdInput" type="text" placeholder="输入页面名称、功能或操作，回车直达..." autocomplete="off" />
+        <kbd>ESC</kbd>
+      </div>
+      <div id="cmdList" class="cmd-list"></div>
+    </div>
+  </div>
 
-      const demoApps = [
-        {
-          app_id: 'cleankeeper',
-          app_name: 'CleanKeeper',
-          brand_subtitle: '开源跨平台网络纯净守护与防封熔断工具',
-          sender_name: 'CleanKeeper 安全验证',
-          sender_email: 'verify@cleankeeper.app',
-          signup_subject: '[CleanKeeper] 你的邮箱验证码：{{CODE}}',
-          reset_subject: '[CleanKeeper] 重置密码验证码：{{CODE}}',
-          otp_cooldown_sec: 60,
-          otp_hourly_limit: 5,
-          turnstile_enabled: true,
-          allow_disposable_email: false,
-          latest_version: '1.0.0',
-          win_download_url: 'https://github.com/WX9988/CleanKeeper/releases/latest',
-          mac_download_url: 'https://github.com/WX9988/CleanKeeper/releases/latest',
-          release_notes: '首个开源正式版：8 项防线 + 三层冷启动锁 + 11 项专业网络诊断',
-          community_title: '高质量 AI 资源交流社群',
-          community_slogan: '一起迈向无限可能的 AI 时代',
-          community_qr_url: '../assets/community-qr.png',
-          announcement_enabled: false,
-          announcement_title: '',
-          announcement_body: '',
-        },
-        {
-          app_id: 'lingxi',
-          app_name: '灵犀提词',
-          brand_subtitle: '免费开源桌面直播与口播提词器',
-          sender_name: '灵犀提词 安全验证',
-          sender_email: 'verify@lingxi.app',
-          signup_subject: '[灵犀提词] 你的邮箱验证码：{{CODE}}',
-          reset_subject: '[灵犀提词] 重置密码验证码：{{CODE}}',
-          otp_cooldown_sec: 60,
-          otp_hourly_limit: 5,
-          turnstile_enabled: true,
-          allow_disposable_email: false,
-          latest_version: '1.0.0',
-          win_download_url: '',
-          mac_download_url: '',
-          release_notes: '灵犀提词首个独立配置版本',
-          community_title: '直播与口播创作者交流社群',
-          community_slogan: '让每一次镜头表达都从容自然',
-          community_qr_url: '../assets/community-qr.png',
-          announcement_enabled: false,
-          announcement_title: '',
-          announcement_body: '',
-        },
-      ];
+  <div id="toastStack" class="toast-stack"></div>
 
-      const loginView = document.getElementById('loginView');
-      const dashView = document.getElementById('dashView');
-      const loginErr = document.getElementById('loginErr');
-      const analyticsSection = document.getElementById('analyticsSection');
-      const configSection = document.getElementById('configSection');
-      const dayTabs = document.getElementById('dayTabs');
-
-      function escapeHtml(s) {
-        return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      }
-      function formatPlatform(p) {
-        return p === 'win32' ? 'Windows' : p === 'darwin' ? 'macOS' : p === 'linux' ? 'Linux' : (p || '未知');
-      }
-      function formatTime(iso) {
-        try {
-          const d = new Date(iso);
-          return (d.getMonth() + 1) + '/' + d.getDate() + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-        } catch (_) { return ''; }
-      }
-      function getAppName(id) {
-        const found = cachedApps.find((a) => a.app_id === id);
-        return found ? found.app_name : id;
-      }
-
-      function buildDemoPayload(appId, days) {
-        const mult = appId === 'cleankeeper' ? 0.62 : appId === 'lingxi' ? 0.38 : appId === 'all' ? 1 : 0.15;
-        const trend = [];
-        const now = Date.now();
-        for (let i = days - 1; i >= 0; i--) {
-          const d = new Date(now - i * 86400000);
-          const seed = (days - i) * 7 + (appId === 'lingxi' ? 3 : 1);
-          trend.push({
-            day: d.toISOString().slice(0, 10),
-            dau: Math.max(3, Math.round((48 + (seed % 34) + (days - i) * 2.1) * mult)),
-            signups: Math.max(1, Math.round((7 + (seed % 8)) * mult)),
-          });
-        }
-        return {
-          filter_app_id: appId,
-          summary: {
-            total_users: Math.round(1284 * mult),
-            today_signups: Math.round(37 * mult),
-            dau_24h: Math.round(312 * mult),
-            wau_7d: Math.round(786 * mult),
-            total_installs: Math.round(1690 * mult),
-            opens_7d: Math.round(4520 * mult),
-          },
-          apps: demoApps,
-          daily_trend: trend,
-          platforms: [
-            { platform: 'win32', count: Math.round(1120 * mult) },
-            { platform: 'darwin', count: Math.round(570 * mult) },
-          ],
-          versions: [{ app_version: '1.0.0', count: Math.round(1690 * mult) }],
-          recent_users: [
-            { email: 'lin***@gmail.com', display_name: '阿林', app_id: 'cleankeeper', created_at: new Date(now - 600000).toISOString() },
-            { email: 'zho***@qq.com', display_name: '主播小周', app_id: 'lingxi', created_at: new Date(now - 2400000).toISOString() },
-            { email: 'che***@163.com', display_name: '陈同学', app_id: 'cleankeeper', created_at: new Date(now - 5400000).toISOString() },
-          ].filter((u) => appId === 'all' || u.app_id === appId),
-          recent_events: [
-            { app_id: 'cleankeeper', event_name: 'app_open', platform: 'win32', app_version: '1.0.0', created_at: new Date(now - 180000).toISOString() },
-            { app_id: 'lingxi', event_name: 'signup', platform: 'darwin', app_version: '1.0.0', created_at: new Date(now - 1200000).toISOString() },
-            { app_id: 'cleankeeper', event_name: 'login', platform: 'darwin', app_version: '1.0.0', created_at: new Date(now - 3200000).toISOString() },
-          ].filter((e) => appId === 'all' || e.app_id === appId),
-        };
-      }
-
-      function populateConfigForm() {
-        const targetId = currentApp === 'all' ? (cachedApps[0]?.app_id || 'cleankeeper') : currentApp;
-        const cfg = cachedApps.find((a) => a.app_id === targetId);
-        if (!cfg) return;
-        document.getElementById('cfgAppIdBadge').textContent = cfg.app_id;
-        document.getElementById('fAppName').value = cfg.app_name || '';
-        document.getElementById('fBrandSub').value = cfg.brand_subtitle || '';
-        document.getElementById('fSenderName').value = cfg.sender_name || '';
-        document.getElementById('fSenderEmail').value = cfg.sender_email || '';
-        document.getElementById('fResendKey').value = '';
-        document.getElementById('fResendKey').placeholder = cfg.resend_api_key_masked || 're_xxxx（不修改请留空）';
-        document.getElementById('fSignupSub').value = cfg.signup_subject || '';
-        document.getElementById('fResetSub').value = cfg.reset_subject || '';
-        document.getElementById('fCooldown').value = cfg.otp_cooldown_sec || 60;
-        document.getElementById('fHourlyLimit').value = cfg.otp_hourly_limit || 5;
-        document.getElementById('fTurnstile').checked = cfg.turnstile_enabled !== false;
-        document.getElementById('fBlockDisp').checked = !cfg.allow_disposable_email;
-        document.getElementById('fVersion').value = cfg.latest_version || '1.0.0';
-        document.getElementById('fWinUrl').value = cfg.win_download_url || '';
-        document.getElementById('fMacUrl').value = cfg.mac_download_url || '';
-        document.getElementById('fReleaseNotes').value = cfg.release_notes || '';
-        document.getElementById('fQrUrl').value = cfg.community_qr_url || '';
-        document.getElementById('qrPreviewImg').src = cfg.community_qr_url || '../assets/community-qr.png';
-        document.getElementById('fCommTitle').value = cfg.community_title || '';
-        document.getElementById('fCommSlogan').value = cfg.community_slogan || '';
-        document.getElementById('fAnnEnabled').checked = Boolean(cfg.announcement_enabled);
-        document.getElementById('fAnnTitle').value = cfg.announcement_title || '';
-        document.getElementById('fAnnBody').value = cfg.announcement_body || '';
-      }
-
-      function syncViewMode() {
-        const isConfig = viewMode === 'config';
-        if (isConfig && currentApp === 'all' && cachedApps.length > 0) {
-          currentApp = cachedApps[0].app_id;
-          renderAppTabs();
-        }
-        analyticsSection.classList.toggle('hidden', isConfig);
-        configSection.classList.toggle('hidden', !isConfig);
-        dayTabs.classList.toggle('hidden', isConfig);
-        document.querySelectorAll('#viewModeTabs button').forEach((b) => {
-          b.classList.toggle('active', b.getAttribute('data-mode') === viewMode);
-        });
-        if (isConfig) populateConfigForm();
-      }
-
-      function renderAppTabs() {
-        const appTabs = document.getElementById('appTabs');
-        const items = viewMode === 'analytics'
-          ? [{ app_id: 'all', app_name: '全部应用' }].concat(cachedApps)
-          : cachedApps;
-        appTabs.innerHTML = items.map((item) =>
-          '<button data-app="' + escapeHtml(item.app_id) + '" class="' + (currentApp === item.app_id ? 'active' : '') + '">' + escapeHtml(item.app_name) + '</button>'
-        ).join('');
-        appTabs.querySelectorAll('button').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            currentApp = btn.getAttribute('data-app') || 'all';
-            if (viewMode === 'config') {
-              renderAppTabs();
-              populateConfigForm();
-            } else {
-              void loadDashboard();
-            }
-          });
-        });
-      }
-
-      function renderDashboard(data) {
-        cachedApps = Array.isArray(data.apps) ? data.apps : cachedApps;
-        renderAppTabs();
-        const s = data.summary || {};
-        document.getElementById('kpiUsers').textContent = (s.total_users || 0).toLocaleString();
-        document.getElementById('kpiToday').textContent = '+' + (s.today_signups || 0).toLocaleString();
-        document.getElementById('kpiDau').textContent = (s.dau_24h || 0).toLocaleString();
-        document.getElementById('kpiWau').textContent = (s.wau_7d || 0).toLocaleString();
-        document.getElementById('kpiInstalls').textContent = (s.total_installs || 0).toLocaleString();
-        document.getElementById('kpiOpens').textContent = (s.opens_7d || 0).toLocaleString();
-        document.getElementById('demoTag').classList.toggle('hidden', !isDemo);
-        document.getElementById('filterHint').textContent = currentApp === 'all' ? '全部应用汇总' : getAppName(currentApp);
-
-        const trend = data.daily_trend || [];
-        const maxVal = Math.max(1, ...trend.map((t) => Math.max(t.dau || 0, t.signups || 0)));
-        document.getElementById('trendChart').innerHTML = trend.map((t) => {
-          const dauH = Math.max(3, Math.round(((t.dau || 0) / maxVal) * 150));
-          const sigH = Math.max(3, Math.round(((t.signups || 0) / maxVal) * 150));
-          return '<div class="bar-col" title="' + escapeHtml(t.day) + ' · 活跃 ' + (t.dau || 0) + ' / 新增 ' + (t.signups || 0) + '">' +
-            '<div class="bar-pair"><div class="bar bar-dau" style="height:' + dauH + 'px"></div><div class="bar bar-signup" style="height:' + sigH + 'px"></div></div>' +
-            '<span class="bar-date">' + escapeHtml(String(t.day || '').slice(5)) + '</span></div>';
-        }).join('');
-
-        const renderDist = (id, rows, fn, color) => {
-          const total = Math.max(1, rows.reduce((a, b) => a + (b.count || 0), 0));
-          const el = document.getElementById(id);
-          if (!rows.length) { el.innerHTML = '<div style="font-size:12px;color:#86868b;">暂无数据</div>'; return; }
-          el.innerHTML = rows.map((r) => {
-            const pct = Math.round(((r.count || 0) / total) * 100);
-            return '<div><div class="dist-row-head"><span>' + escapeHtml(fn(r)) + '</span><span style="color:#6e6e73;">' + (r.count || 0) + ' (' + pct + '%)</span></div><div class="dist-track"><div class="dist-fill" style="width:' + pct + '%;background:' + color + ';"></div></div></div>';
-          }).join('');
-        };
-        renderDist('platformDist', data.platforms || [], (r) => formatPlatform(r.platform), 'var(--green)');
-        renderDist('versionDist', data.versions || [], (r) => 'v' + (r.app_version || '1.0.0'), 'var(--blue)');
-
-        const users = data.recent_users || [];
-        document.getElementById('usersTbody').innerHTML = users.length
-          ? users.map((u) => '<tr><td>' + escapeHtml(u.email) + '</td><td>' + escapeHtml(u.display_name || '-') + '</td><td><span class="pill ' + (u.app_id === 'cleankeeper' ? 'pill-green' : 'pill-blue') + '">' + escapeHtml(getAppName(u.app_id)) + '</span></td><td style="color:#86868b;">' + escapeHtml(formatTime(u.created_at)) + '</td></tr>').join('')
-          : '<tr><td colspan="4" style="text-align:center;color:#86868b;padding:24px;">暂无注册记录</td></tr>';
-
-        const events = data.recent_events || [];
-        const evBadge = (ev) => ev === 'signup' ? '<span class="pill pill-green">新注册</span>' : ev === 'login' ? '<span class="pill pill-blue">登录</span>' : '<span class="pill">启动</span>';
-        document.getElementById('eventsTbody').innerHTML = events.length
-          ? events.map((e) => '<tr><td>' + escapeHtml(getAppName(e.app_id)) + '</td><td>' + evBadge(e.event_name) + '</td><td>' + escapeHtml(formatPlatform(e.platform)) + '</td><td style="font-family:monospace;">v' + escapeHtml(e.app_version) + '</td><td style="color:#86868b;">' + escapeHtml(formatTime(e.created_at)) + '</td></tr>').join('')
-          : '<tr><td colspan="5" style="text-align:center;color:#86868b;padding:24px;">暂无事件记录</td></tr>';
-
-        syncViewMode();
-      }
-
-      async function loadDashboard() {
-        if (isDemo) {
-          renderDashboard(buildDemoPayload(currentApp, currentDays));
-          return;
-        }
-        const res = await fetch('/api/admin/dashboard?app_id=' + encodeURIComponent(currentApp) + '&days=' + currentDays, {
-          headers: { Authorization: 'Bearer ' + adminToken },
-        });
-        const data = await res.json();
-        if (!res.ok || !data.ok) {
-          alert(data.error || '加载失败，请重新登录');
-          return;
-        }
-        renderDashboard(data);
-      }
-
-      document.getElementById('loginForm').addEventListener('submit', async (e) => {
-        e.preventDefault();
-        loginErr.classList.add('hidden');
-        const email = document.getElementById('adminEmail').value.trim();
-        const password = document.getElementById('adminPass').value;
-        const btn = document.getElementById('loginBtn');
-        btn.disabled = true;
-        btn.textContent = '验证中...';
-        try {
-          const res = await fetch('/api/admin/login', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email, password }),
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) {
-            loginErr.textContent = data.error || '登录失败';
-            loginErr.classList.remove('hidden');
-            return;
-          }
-          adminToken = data.token;
-          sessionStorage.setItem('ck_hub_admin_token', adminToken);
-          isDemo = false;
-          loginView.classList.add('hidden');
-          dashView.classList.remove('hidden');
-          await loadDashboard();
-        } catch (_) {
-          loginErr.textContent = '无法连接中台接口（未部署到 Cloudflare Pages 时可点下方「体验预览模式」）';
-          loginErr.classList.remove('hidden');
-        } finally {
-          btn.disabled = false;
-          btn.textContent = '登录统一中台';
-        }
-      });
-
-      document.getElementById('demoBtn').addEventListener('click', () => {
-        isDemo = true;
-        loginView.classList.add('hidden');
-        dashView.classList.remove('hidden');
-        void loadDashboard();
-      });
-
-      document.getElementById('viewModeTabs').querySelectorAll('button').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          viewMode = btn.getAttribute('data-mode') || 'analytics';
-          syncViewMode();
-        });
-      });
-
-      document.getElementById('dayTabs').querySelectorAll('button').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          document.getElementById('dayTabs').querySelectorAll('button').forEach((b) => b.classList.remove('active'));
-          btn.classList.add('active');
-          currentDays = Number(btn.getAttribute('data-days')) || 14;
-          void loadDashboard();
-        });
-      });
-
-      document.getElementById('qrFileInput').addEventListener('change', (e) => {
-        const file = e.target.files && e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = () => {
-          const dataUrl = String(reader.result || '');
-          document.getElementById('fQrUrl').value = dataUrl;
-          document.getElementById('qrPreviewImg').src = dataUrl;
-        };
-        reader.readAsDataURL(file);
-      });
-      document.getElementById('fQrUrl').addEventListener('input', (e) => {
-        if (e.target.value.trim()) document.getElementById('qrPreviewImg').src = e.target.value.trim();
-      });
-
-      document.getElementById('saveCfgBtn').addEventListener('click', async () => {
-        const appId = document.getElementById('cfgAppIdBadge').textContent;
-        const payload = {
-          app_name: document.getElementById('fAppName').value.trim(),
-          brand_subtitle: document.getElementById('fBrandSub').value.trim(),
-          sender_name: document.getElementById('fSenderName').value.trim(),
-          sender_email: document.getElementById('fSenderEmail').value.trim(),
-          resend_api_key: document.getElementById('fResendKey').value.trim(),
-          signup_subject: document.getElementById('fSignupSub').value.trim(),
-          reset_subject: document.getElementById('fResetSub').value.trim(),
-          otp_cooldown_sec: Number(document.getElementById('fCooldown').value) || 60,
-          otp_hourly_limit: Number(document.getElementById('fHourlyLimit').value) || 5,
-          turnstile_enabled: document.getElementById('fTurnstile').checked,
-          allow_disposable_email: !document.getElementById('fBlockDisp').checked,
-          latest_version: document.getElementById('fVersion').value.trim() || '1.0.0',
-          win_download_url: document.getElementById('fWinUrl').value.trim(),
-          mac_download_url: document.getElementById('fMacUrl').value.trim(),
-          release_notes: document.getElementById('fReleaseNotes').value.trim(),
-          community_qr_url: document.getElementById('fQrUrl').value.trim(),
-          community_title: document.getElementById('fCommTitle').value.trim(),
-          community_slogan: document.getElementById('fCommSlogan').value.trim(),
-          announcement_enabled: document.getElementById('fAnnEnabled').checked,
-          announcement_title: document.getElementById('fAnnTitle').value.trim(),
-          announcement_body: document.getElementById('fAnnBody').value.trim(),
-        };
-        const toast = document.getElementById('cfgToast');
-        if (isDemo) {
-          const idx = demoApps.findIndex((a) => a.app_id === appId);
-          if (idx >= 0) demoApps[idx] = { ...demoApps[idx], ...payload };
-          cachedApps = demoApps;
-          renderAppTabs();
-          toast.textContent = '✓ 已保存「' + payload.app_name + '」独立配置（预览模式）';
-          return;
-        }
-        const res = await fetch('/api/admin/apps/' + encodeURIComponent(appId), {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken },
-          body: JSON.stringify(payload),
-        });
-        const out = await res.json();
-        toast.textContent = out.ok ? '✓ 已保存并热更新至全网客户端' : ('保存失败：' + (out.error || ''));
-        if (out.ok) void loadDashboard();
-      });
-
-      document.getElementById('sendTestMailBtn').addEventListener('click', async () => {
-        const to = document.getElementById('testMailTo').value.trim();
-        const appId = document.getElementById('cfgAppIdBadge').textContent;
-        const toast = document.getElementById('cfgToast');
-        if (!to) { toast.textContent = '请先填写测试收件邮箱'; return; }
-        if (isDemo) { toast.textContent = '✓ 预览模式：上线后将向 ' + to + ' 发送「' + getAppName(appId) + '」品牌验证码测试邮件'; return; }
-        const res = await fetch('/api/admin/test-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken },
-          body: JSON.stringify({ app_id: appId, to_email: to }),
-        });
-        const out = await res.json();
-        toast.textContent = out.ok ? '✓ 测试邮件已发送至 ' + to : ('发信失败：' + (out.error || ''));
-      });
-
-      const addModal = document.getElementById('addAppModal');
-      document.getElementById('openAddAppBtn').addEventListener('click', () => addModal.classList.remove('hidden'));
-      document.getElementById('cancelAddAppBtn').addEventListener('click', () => addModal.classList.add('hidden'));
-      document.getElementById('confirmAddAppBtn').addEventListener('click', async () => {
-        const id = document.getElementById('newAppId').value.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-        const name = document.getElementById('newAppName').value.trim();
-        const sub = document.getElementById('newAppSub').value.trim();
-        if (!id || !name) { alert('请填写英文应用 ID 和软件名称'); return; }
-        if (isDemo) {
-          demoApps.push({
-            app_id: id, app_name: name, brand_subtitle: sub,
-            sender_name: name + ' 安全验证', sender_email: '',
-            signup_subject: '[' + name + '] 你的邮箱验证码：{{CODE}}',
-            reset_subject: '[' + name + '] 重置密码验证码：{{CODE}}',
-            otp_cooldown_sec: 60, otp_hourly_limit: 5, turnstile_enabled: true, allow_disposable_email: false,
-            latest_version: '1.0.0', win_download_url: '', mac_download_url: '', release_notes: '',
-            community_title: name + ' 交流社群', community_slogan: '开源免费 · 共同进步',
-            community_qr_url: '../assets/community-qr.png', announcement_enabled: false, announcement_title: '', announcement_body: '',
-          });
-          currentApp = id;
-          viewMode = 'config';
-          addModal.classList.add('hidden');
-          void loadDashboard();
-          return;
-        }
-        const res = await fetch('/api/admin/apps', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken },
-          body: JSON.stringify({ app_id: id, app_name: name, brand_subtitle: sub }),
-        });
-        const out = await res.json();
-        if (!out.ok) { alert(out.error || '创建失败'); return; }
-        currentApp = id;
-        viewMode = 'config';
-        addModal.classList.add('hidden');
-        void loadDashboard();
-      });
-
-      const pwdModal = document.getElementById('pwdModal');
-      document.getElementById('changePwdBtn').addEventListener('click', () => {
-        if (isDemo) { alert('请登录后再修改管理员密码'); return; }
-        pwdModal.classList.remove('hidden');
-      });
-      document.getElementById('cancelPwdBtn').addEventListener('click', () => pwdModal.classList.add('hidden'));
-      document.getElementById('confirmPwdBtn').addEventListener('click', async () => {
-        const old_password = document.getElementById('oldAdminPwd').value;
-        const new_password = document.getElementById('newAdminPwd').value;
-        if (new_password.length < 8) { alert('新密码至少 8 位'); return; }
-        const res = await fetch('/api/admin/change-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + adminToken },
-          body: JSON.stringify({ old_password, new_password }),
-        });
-        const out = await res.json();
-        if (!out.ok) { alert(out.error || '修改失败'); return; }
-        pwdModal.classList.add('hidden');
-        document.getElementById('oldAdminPwd').value = '';
-        document.getElementById('newAdminPwd').value = '';
-        alert('✓ 管理员密码已修改成功');
-      });
-
-      document.getElementById('refreshBtn').addEventListener('click', () => void loadDashboard());
-      document.getElementById('logoutBtn').addEventListener('click', () => {
-        adminToken = '';
-        isDemo = false;
-        sessionStorage.removeItem('ck_hub_admin_token');
-        dashView.classList.add('hidden');
-        loginView.classList.remove('hidden');
-      });
-
-      if (adminToken) {
-        loginView.classList.add('hidden');
-        dashView.classList.remove('hidden');
-        void loadDashboard();
-      }
-    })();
-  </script>
+  <script src="./admin.js"></script>
 </body>
 </html>
