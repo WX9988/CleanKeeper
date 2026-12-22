@@ -3,1073 +3,1196 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CleanKeeper — 开源跨平台网络纯净守护与防封熔断平台</title>
+  <title>CleanKeeper — 开源网络纯净守护与防封熔断平台</title>
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <script src="./config.js"></script>
   <style>
     :root {
-      --grey-0: #ffffff;
-      --grey-10: #f8f9fc;
-      --grey-15: #f0f1f5;
-      --grey-20: #eff2f7;
-      --grey-50: #e6eaf0;
-      --grey-300: #b2bbc5;
-      --grey-800: #45474d;
-      --grey-900: #2f3034;
-      --grey-1000: #212226;
-      --grey-1200: #121317;
+      --bg: #ffffff;
+      --surface: #f8f9fc;
+      --surface-hover: #f0f1f5;
+      --ink: #121317;
+      --ink-2: #45474d;
+      --ink-3: #7c808b;
+      --line: rgba(18, 19, 23, 0.08);
+      --line-strong: rgba(18, 19, 23, 0.14);
       --blue: #3279f9;
       --green: #34c759;
-      --amber: #fbbc05;
-      --red: #ea4335;
-      --outline: rgba(33, 34, 38, 0.12);
-      --outline-soft: rgba(33, 34, 38, 0.06);
-      --page-margin: clamp(20px, 5vw, 72px);
+      --amber: #f59e0b;
+      --red: #ef4444;
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+      --pad-x: clamp(20px, 5vw, 72px);
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html { scroll-behavior: smooth; }
     body {
-      font-family: "Google Sans", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", Roboto, sans-serif;
-      background: var(--grey-0);
-      color: var(--grey-1200);
+      font-family: "Google Sans", "PingFang SC", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--ink);
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
     }
     a { color: inherit; text-decoration: none; }
-    .wrap { max-width: 1320px; margin: 0 auto; padding-inline: var(--page-margin); }
+    button { font-family: inherit; }
+    .wrap { max-width: 1320px; margin: 0 auto; padding-inline: var(--pad-x); }
 
-    /* Sticky Header + Announcement Bar */
-    .site-header {
+    .reveal {
+      opacity: 0;
+      transform: translateY(24px);
+      transition: opacity 0.65s var(--ease), transform 0.65s var(--ease);
+      will-change: opacity, transform;
+    }
+    .reveal.in { opacity: 1; transform: translateY(0); }
+    .reveal-d1 { transition-delay: 0.08s; }
+    .reveal-d2 { transition-delay: 0.16s; }
+
+    .header {
       position: sticky;
       top: 0;
-      z-index: 60;
-      background: rgba(255, 255, 255, 0.88);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border-bottom: 1px solid var(--outline-soft);
+      z-index: 90;
+      background: rgba(255, 255, 255, 0.78);
+      backdrop-filter: saturate(180%) blur(22px);
+      -webkit-backdrop-filter: saturate(180%) blur(22px);
+      border-bottom: 1px solid var(--line);
     }
-    .nav-row {
-      height: 64px;
+    .nav {
+      height: 62px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 24px;
+      gap: 20px;
     }
-    .nav-left { display: flex; align-items: center; gap: 36px; }
+    .nav-l { display: flex; align-items: center; gap: 38px; }
     .brand {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-size: 17px;
+      font-size: 16.5px;
       font-weight: 500;
       letter-spacing: -0.02em;
-      color: var(--grey-1200);
     }
-    .brand img { width: 28px; height: 28px; border-radius: 50%; }
-    .nav-links {
-      display: flex;
-      align-items: center;
-      gap: 24px;
-      font-size: 14.5px;
-      font-weight: 450;
-      color: var(--grey-800);
-    }
-    .nav-links a { transition: color .15s; }
-    .nav-links a:hover { color: var(--grey-1200); }
-    .nav-right { display: flex; align-items: center; gap: 10px; }
+    .brand img { width: 26px; height: 26px; border-radius: 50%; }
+    .nav-links { display: flex; align-items: center; gap: 28px; font-size: 14px; color: var(--ink-2); }
+    .nav-links a { transition: color .2s; }
+    .nav-links a:hover { color: var(--ink); }
+    .nav-r { display: flex; align-items: center; gap: 8px; }
 
-    .pill-btn {
+    .pill {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
       border-radius: 9999px;
-      font-size: 14.5px;
-      font-weight: 500;
       padding: 9px 20px;
+      font-size: 14px;
+      font-weight: 500;
       border: 1px solid transparent;
       cursor: pointer;
-      transition: background .18s, border-color .18s, transform .14s;
+      transition: background .24s var(--ease), transform .24s var(--ease), box-shadow .24s var(--ease), border-color .24s;
       white-space: nowrap;
     }
-    .pill-btn:active { transform: scale(0.98); }
-    .pill-primary { background: var(--grey-1200); color: #fff; }
-    .pill-primary:hover { background: var(--grey-900); }
-    .pill-tonal { background: var(--grey-10); color: var(--grey-1200); border-color: var(--outline-soft); }
-    .pill-tonal:hover { background: var(--grey-15); }
-    .pill-white { background: #fff; color: var(--grey-1200); }
-    .pill-white:hover { background: #f0f1f5; }
-    .pill-dark-tonal { background: rgba(255, 255, 255, 0.12); color: #fff; border-color: rgba(255,255,255,0.12); }
-    .pill-dark-tonal:hover { background: rgba(255, 255, 255, 0.2); }
-    .pill-lg { padding: 13px 26px; font-size: 16px; }
+    .pill:hover { transform: translateY(-2px); }
+    .pill:active { transform: scale(0.97); }
+    .pill-black { background: var(--ink); color: #fff; }
+    .pill-black:hover { background: #262830; box-shadow: 0 12px 28px rgba(18,19,23,0.18); }
+    .pill-soft { background: var(--surface); color: var(--ink); border-color: var(--line); }
+    .pill-soft:hover { background: var(--surface-hover); }
+    .pill-white { background: #fff; color: var(--ink); }
+    .pill-white:hover { background: #eff1f5; }
+    .pill-ghost-dark { background: rgba(255,255,255,0.1); color: #fff; border-color: rgba(255,255,255,0.15); }
+    .pill-ghost-dark:hover { background: rgba(255,255,255,0.18); }
+    .pill-lg { padding: 14px 30px; font-size: 15.5px; }
 
-    .announce-bar {
-      background: var(--grey-10);
-      border-top: 1px solid var(--outline-soft);
-      padding: 9px var(--page-margin);
+    .announce {
+      background: var(--surface);
+      border-top: 1px solid var(--line);
+      padding: 8px var(--pad-x);
       display: flex;
       align-items: center;
       justify-content: center;
-      position: relative;
       gap: 10px;
-      font-size: 13px;
-      color: var(--grey-1000);
+      font-size: 12.5px;
+      color: var(--ink-2);
+      position: relative;
     }
-    .announce-bar.hidden { display: none; }
-    .new-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      background: var(--grey-1200);
+    .announce.hidden { display: none; }
+    .tag-new {
+      background: var(--ink);
       color: #fff;
-      font-size: 10.5px;
+      font-size: 10px;
       font-weight: 600;
-      letter-spacing: 0.04em;
-      padding: 2px 9px;
+      letter-spacing: 0.05em;
+      padding: 2px 8px;
       border-radius: 9999px;
     }
-    .announce-link {
-      font-weight: 500;
-      color: var(--grey-1200);
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-    }
-    .announce-link:hover { text-decoration: underline; }
-    .announce-close {
+    .announce a { color: var(--ink); font-weight: 500; }
+    .announce a:hover { text-decoration: underline; }
+    .announce-x {
       position: absolute;
-      right: 18px;
-      background: transparent;
+      right: 16px;
       border: none;
-      color: var(--grey-800);
-      cursor: pointer;
+      background: transparent;
+      color: var(--ink-3);
       font-size: 16px;
+      cursor: pointer;
       padding: 4px;
-      line-height: 1;
     }
 
-    /* Section 1: Hero with Interactive Multicolor Radial Particle Canvas */
     .hero {
       position: relative;
-      min-height: calc(100vh - 104px);
-      min-height: 660px;
+      min-height: min(90vh, 840px);
       display: flex;
       align-items: center;
       justify-content: center;
       overflow: hidden;
-      background: var(--grey-0);
-      padding: 72px 0 64px;
+      padding: 56px 0 64px;
     }
-    #heroParticles {
+    #antigravityCanvas {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       pointer-events: none;
+      mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+      -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
     }
-    .hero-inner {
+    .hero-content {
       position: relative;
       z-index: 2;
-      text-align: center;
-      max-width: 920px;
+      max-width: 940px;
       padding-inline: 20px;
+      text-align: center;
       display: flex;
       flex-direction: column;
       align-items: center;
     }
-    .hero-brand-row {
+    .hero-logo-lockup {
       display: inline-flex;
       align-items: center;
       gap: 10px;
       font-size: 18px;
       font-weight: 500;
-      color: var(--grey-1000);
+      letter-spacing: -0.02em;
       margin-bottom: 24px;
+      animation: heroUp 0.9s var(--ease) both;
     }
-    .hero-brand-row img { width: 32px; height: 32px; border-radius: 50%; }
+    .hero-logo-lockup img { width: 32px; height: 32px; border-radius: 50%; }
     .hero h1 {
-      font-size: clamp(38px, 6vw, 76px);
+      font-size: clamp(46px, 6.8vw, 88px);
       font-weight: 500;
-      line-height: 1.08;
-      letter-spacing: -0.035em;
-      color: var(--grey-1200);
-      margin-bottom: 24px;
+      line-height: 1.04;
+      letter-spacing: -0.042em;
+      margin-bottom: 36px;
+      color: var(--ink);
+      animation: heroUp 1s var(--ease) 0.07s both;
     }
-    .hero-sub {
-      font-size: clamp(15.5px, 1.4vw, 18.5px);
-      line-height: 1.55;
-      color: var(--grey-800);
-      max-width: 640px;
-      margin-bottom: 34px;
-    }
-    .hero-ctas {
+    .hero-actions {
       display: flex;
       flex-wrap: wrap;
       justify-content: center;
       gap: 12px;
-      margin-bottom: 36px;
+      margin-bottom: 34px;
+      animation: heroUp 1s var(--ease) 0.14s both;
     }
-    .glass-callout {
+    .hero-glass {
       display: inline-flex;
       align-items: center;
       gap: 12px;
       padding: 8px 10px 8px 16px;
       border-radius: 9999px;
-      background: rgba(245, 246, 248, 0.88);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      background: rgba(255, 255, 255, 0.84);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
       border: 1px solid rgba(18, 19, 23, 0.1);
       font-size: 13.5px;
-      color: var(--grey-1000);
-      transition: background .15s, border-color .15s;
+      color: var(--ink-2);
+      transition: all .28s var(--ease);
+      animation: heroUp 1s var(--ease) 0.21s both;
+      box-shadow: 0 8px 24px rgba(18, 19, 23, 0.04);
     }
-    .glass-callout:hover { background: rgba(240, 241, 245, 0.96); border-color: rgba(18, 19, 23, 0.18); }
-    .callout-dots { display: inline-flex; align-items: center; gap: 5px; }
-    .callout-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
-    .callout-arrow {
+    .hero-glass:hover {
+      background: #fff;
+      border-color: rgba(18, 19, 23, 0.22);
+      transform: translateY(-2px);
+      box-shadow: 0 14px 32px rgba(18, 19, 23, 0.08);
+    }
+    .g-dots { display: inline-flex; gap: 5px; }
+    .g-dots i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+    .glass-go {
       width: 28px;
       height: 28px;
       border-radius: 50%;
-      background: #fff;
-      border: 1px solid var(--outline-soft);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      display: grid;
+      place-items: center;
+      color: var(--ink);
       font-size: 13px;
+      transition: transform .24s var(--ease);
+    }
+    .hero-glass:hover .glass-go { transform: translateX(2px); }
+    @keyframes heroUp {
+      from { opacity: 0; transform: translateY(28px); }
+      to { opacity: 1; transform: translateY(0); }
     }
 
-    /* Section 2: Dark Obsidian Platform Showcase Card */
-    .showcase-section { padding: 12px 0 88px; }
-    .obsidian-card {
+    .stage-section { padding: 4px 0 104px; }
+    .stage-card {
       position: relative;
-      border-radius: 36px;
-      background: radial-gradient(circle at 50% 35%, rgba(49, 134, 255, 0.22), transparent 58%),
-                  linear-gradient(160deg, #0a1020 0%, #0e172a 55%, #070a12 100%);
-      border: 1px solid rgba(255, 255, 255, 0.08);
-      padding: clamp(28px, 4.5vw, 60px);
-      overflow: hidden;
+      border-radius: 38px;
+      background:
+        radial-gradient(600px circle at var(--mx, 50%) var(--my, 15%), rgba(66, 133, 244, 0.2), transparent 60%),
+        radial-gradient(circle at 82% 100%, rgba(52, 199, 89, 0.14), transparent 52%),
+        #090d16;
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      padding: clamp(24px, 4vw, 52px);
       color: #fff;
-      box-shadow: 0 28px 80px rgba(8, 13, 26, 0.18);
+      overflow: hidden;
+      box-shadow: 0 36px 96px rgba(9, 13, 22, 0.24);
+      will-change: transform;
+      transition: border-color .4s var(--ease), box-shadow .4s var(--ease);
     }
-    .obsidian-grid-bg {
+    .stage-card.tripped {
+      background:
+        radial-gradient(600px circle at var(--mx, 50%) var(--my, 20%), rgba(239, 68, 68, 0.24), transparent 60%),
+        radial-gradient(circle at 82% 100%, rgba(52, 199, 89, 0.12), transparent 52%),
+        #0e0a12;
+      border-color: rgba(239, 68, 68, 0.35);
+      box-shadow: 0 36px 96px rgba(239, 68, 68, 0.16);
+    }
+    .stage-grid {
       position: absolute;
       inset: 0;
       background-image:
-        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
-        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
-      background-size: 48px 48px;
+        linear-gradient(rgba(255,255,255,0.032) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.032) 1px, transparent 1px);
+      background-size: 46px 46px;
+      mask-image: radial-gradient(ellipse at center, #000 38%, transparent 88%);
       pointer-events: none;
     }
-    .mock-shell {
+    .stage-top {
       position: relative;
       z-index: 2;
-      max-width: 980px;
-      margin: 0 auto;
-      border-radius: 22px;
-      background: rgba(20, 22, 29, 0.86);
-      border: 1px solid rgba(255, 255, 255, 0.12);
-      backdrop-filter: blur(18px);
-      overflow: hidden;
-      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
-    }
-    .mock-bar {
-      height: 44px;
-      padding: 0 18px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      border-bottom: 1px solid rgba(255,255,255,0.08);
-      font-size: 12.5px;
-      color: rgba(255,255,255,0.72);
-    }
-    .mac-dots { display: flex; gap: 7px; }
-    .mac-dots span { width: 10px; height: 10px; border-radius: 50%; }
-    .mock-body {
-      padding: 26px;
-      display: grid;
-      grid-template-columns: 1.15fr 1fr;
-      gap: 20px;
-    }
-    .mock-hero-box {
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 18px;
-      padding: 22px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      gap: 18px;
-    }
-    .score-row { display: flex; align-items: center; gap: 20px; }
-    .ring-gauge {
-      width: 78px;
-      height: 78px;
-      border-radius: 50%;
-      background: conic-gradient(#34c759 0deg 260deg, #fbbc05 260deg 310deg, #ea4335 310deg 360deg);
-      padding: 7px;
-      flex-shrink: 0;
-    }
-    .ring-inner {
-      width: 100%;
-      height: 100%;
-      border-radius: 50%;
-      background: #14161d;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 24px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-    }
-    .mock-ip { font-family: "SF Mono", Consolas, Menlo, monospace; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
-    .mock-badge-green {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: #4ade80;
-      background: rgba(52,199,89,0.14);
-      padding: 3px 10px;
-      border-radius: 999px;
-      margin-top: 6px;
-    }
-    .pulse-svg { width: 100%; height: 42px; display: block; }
-    .mock-checks {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-    }
-    .mock-chk {
-      background: rgba(255,255,255,0.04);
-      border: 1px solid rgba(255,255,255,0.08);
-      border-radius: 14px;
-      padding: 13px 14px;
-    }
-    .mock-chk-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--grey-300); margin-bottom: 5px; }
-    .mock-chk-ok { color: #4ade80; font-weight: 600; }
-    .mock-chk-val { font-size: 13.5px; font-weight: 600; color: #fff; }
-
-    /* Section 3: Floating Icon Medallions + Statement */
-    .statement-section { padding: 48px 0 96px; text-align: center; }
-    .medallion-strip {
-      display: flex;
-      justify-content: center;
-      align-items: center;
       gap: 14px;
-      overflow: hidden;
-      padding: 28px 0 56px;
-      flex-wrap: nowrap;
+      margin-bottom: 26px;
     }
-    .medallion {
-      width: 78px;
-      height: 78px;
-      border-radius: 50%;
-      flex-shrink: 0;
-      background: rgba(183, 191, 217, 0.11);
-      border: 1px solid var(--outline-soft);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: var(--grey-1000);
-      animation: floatBob 4.2s ease-in-out infinite;
-    }
-    .medallion:nth-child(even) { animation-delay: -1.4s; }
-    .medallion:nth-child(3n) { animation-delay: -2.6s; }
-    .medallion:nth-child(4n) { animation-delay: -0.7s; }
-    @keyframes floatBob {
-      0%, 100% { transform: translateY(-9px); }
-      50% { transform: translateY(11px); }
-    }
-    .statement-text {
-      font-size: clamp(28px, 4vw, 52px);
-      font-weight: 450;
-      line-height: 1.18;
-      letter-spacing: -0.028em;
-      max-width: 960px;
-      margin: 0 auto;
-      color: var(--grey-1200);
-    }
-
-    /* Section 4: Feature Explorer (Asymmetric 2-Col Alternating Light Rainbow Halo & Dark Starfield) */
-    .explorer-section { padding: 36px 0 80px; }
-    .explorer-row {
-      display: grid;
-      grid-template-columns: 0.92fr 1.08fr;
-      gap: clamp(32px, 5vw, 80px);
-      align-items: center;
-      padding: 64px 0;
-      border-top: 1px solid var(--outline-soft);
-    }
-    .explorer-eyebrow {
-      display: inline-block;
-      font-size: 12.5px;
-      font-weight: 600;
-      padding: 4px 12px;
-      border-radius: 9999px;
-      background: var(--grey-10);
-      border: 1px solid var(--outline-soft);
-      color: var(--grey-800);
-      margin-bottom: 18px;
-    }
-    .explorer-copy h2 {
-      font-size: clamp(28px, 3.2vw, 42px);
-      font-weight: 500;
-      line-height: 1.15;
-      letter-spacing: -0.028em;
-      margin-bottom: 16px;
-    }
-    .explorer-copy p {
-      font-size: 16.5px;
-      line-height: 1.65;
-      color: var(--grey-800);
-      margin-bottom: 24px;
-    }
-    .explorer-list {
-      list-style: none;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      font-size: 14.5px;
-      color: var(--grey-1000);
-    }
-    .explorer-list li { display: flex; align-items: center; gap: 10px; }
-    .explorer-list li span.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); flex-shrink: 0; }
-
-    /* Antigravity Rainbow Halo Light Card */
-    .halo-card {
-      position: relative;
-      border-radius: 32px;
-      padding: 28px;
-      background:
-        radial-gradient(circle at 12% 14%, rgba(66, 133, 244, 0.22), transparent 44%),
-        radial-gradient(circle at 88% 18%, rgba(251, 188, 5, 0.22), transparent 44%),
-        radial-gradient(circle at 82% 88%, rgba(52, 199, 89, 0.2), transparent 44%),
-        radial-gradient(circle at 15% 86%, rgba(234, 67, 53, 0.16), transparent 42%),
-        #f8f9fc;
-      border: 1px solid var(--outline-soft);
-      min-height: 410px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .halo-inner {
-      width: 100%;
-      background: rgba(255, 255, 255, 0.94);
-      backdrop-filter: blur(14px);
-      border-radius: 22px;
-      border: 1px solid rgba(33, 34, 38, 0.08);
-      padding: 22px;
-      box-shadow: 0 18px 44px rgba(18, 19, 23, 0.08);
-    }
-    .defense-mini-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 10px;
-    }
-    .def-item {
-      border: 1px solid var(--outline-soft);
-      background: #fafbfd;
-      border-radius: 14px;
-      padding: 12px 14px;
-    }
-    .def-item-h { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--grey-800); margin-bottom: 4px; }
-    .def-pill { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: rgba(52,199,89,0.14); color: #1f8b3c; }
-    .def-val { font-size: 13.5px; font-weight: 600; color: var(--grey-1200); }
-
-    /* Antigravity Dark Starfield CLI / Lock Card */
-    .dark-feature-card {
-      position: relative;
-      border-radius: 32px;
-      padding: 28px;
-      background:
-        radial-gradient(circle at 20% 20%, rgba(50, 121, 249, 0.24), transparent 50%),
-        radial-gradient(circle at 80% 80%, rgba(52, 199, 89, 0.16), transparent 50%),
-        var(--grey-1200);
-      min-height: 410px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow: hidden;
-    }
-    .term-box {
-      width: 100%;
-      background: #181a20;
-      border: 1px solid rgba(255,255,255,0.1);
-      border-radius: 18px;
-      overflow: hidden;
-      box-shadow: 0 24px 50px rgba(0,0,0,0.5);
-    }
-    .term-head {
-      padding: 12px 16px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      border-bottom: 1px solid rgba(255,255,255,0.07);
-      font-family: "SF Mono", Consolas, monospace;
-      font-size: 11.5px;
-      color: var(--grey-300);
-    }
-    .term-body {
-      padding: 20px;
-      font-family: "SF Mono", Consolas, Menlo, monospace;
-      font-size: 12.5px;
-      line-height: 1.85;
-      color: #e5e7eb;
-    }
-    .t-dim { color: #71717a; }
-    .t-amber { color: #fbbf24; }
-    .t-green { color: #4ade80; }
-    .t-blue { color: #60a5fa; }
-    .t-red { color: #f87171; }
-
-    /* App list mini mockup inside Halo card */
-    .app-row-mock {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      padding: 11px 12px;
-      border-bottom: 1px solid var(--outline-soft);
-      font-size: 13.5px;
-      font-weight: 500;
-    }
-    .app-row-mock:last-child { border-bottom: none; }
-    .app-tag-lock { font-size: 11px; padding: 2px 8px; border-radius: 6px; background: rgba(255,149,0,0.14); color: #b86200; font-weight: 600; }
-    .app-tag-safe { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: rgba(52,199,89,0.14); color: #1f8b3c; font-weight: 600; }
-    .toggle-on { width: 34px; height: 20px; border-radius: 999px; background: var(--green); position: relative; }
-    .toggle-on::after { content: ""; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
-
-    /* Diagnostic pills inside dark halo card */
-    .diag-chips { display: flex; flex-wrap: wrap; gap: 9px; justify-content: center; max-width: 440px; }
-    .diag-chip {
-      padding: 9px 15px;
-      border-radius: 9999px;
-      background: rgba(255,255,255,0.08);
-      border: 1px solid rgba(255,255,255,0.12);
-      color: #fff;
-      font-size: 13px;
-      font-weight: 500;
-    }
-
-    /* Section 5: Dual Audience Split (try-solutions-section) */
-    .split-section {
-      border-top: 1px solid var(--outline-soft);
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-    }
-    .split-col {
-      position: relative;
-      padding: clamp(56px, 7vw, 104px) clamp(24px, 5vw, 72px);
-      overflow: hidden;
-      display: flex;
-      flex-direction: column;
-      align-items: flex-start;
-      justify-content: center;
-      min-height: 440px;
-    }
-    .split-col:first-child { border-right: 1px solid var(--outline-soft); background: var(--grey-10); }
-    .split-dots-bg {
-      position: absolute;
-      inset: 0;
-      background-image: radial-gradient(rgba(18, 19, 23, 0.14) 1px, transparent 1px);
-      background-size: 20px 20px;
-      opacity: 0.45;
-      pointer-events: none;
-    }
-    .split-content { position: relative; z-index: 2; max-width: 440px; }
-    .tiny-badge {
-      display: inline-block;
-      font-size: 12px;
-      font-weight: 500;
-      padding: 4px 10px;
-      border-radius: 6px;
-      border: 1px solid var(--outline);
-      background: #fff;
-      color: var(--grey-800);
-      margin-bottom: 18px;
-    }
-    .split-content h3 {
-      font-size: clamp(26px, 3vw, 38px);
-      font-weight: 500;
-      letter-spacing: -0.025em;
-      line-height: 1.18;
-      margin-bottom: 14px;
-    }
-    .split-content p { font-size: 15.5px; color: var(--grey-800); line-height: 1.65; margin-bottom: 26px; }
-
-    /* Section 6: Rounded Light Community Card (Mirroring Antigravity Newsletter Card) */
-    .community-section { padding: 80px 0 48px; }
-    .community-card {
-      background: var(--grey-10);
-      border-radius: 36px;
-      padding: clamp(32px, 5vw, 60px);
-      display: grid;
-      grid-template-columns: 1.2fr 0.8fr;
-      gap: 40px;
-      align-items: center;
-    }
-    .community-card h2 {
-      font-size: clamp(26px, 3.2vw, 38px);
-      font-weight: 500;
-      letter-spacing: -0.025em;
-      margin-bottom: 12px;
-    }
-    .community-card p { font-size: 15.5px; color: var(--grey-800); line-height: 1.7; margin-bottom: 22px; }
-    .topic-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
-    .topic-chip {
-      padding: 7px 14px;
-      border-radius: 9999px;
-      font-size: 13px;
-      font-weight: 500;
-      background: #fff;
-      color: var(--grey-1000);
-      border: 1px solid var(--outline-soft);
-    }
-    .topic-chip.active { background: var(--grey-1200); color: #fff; border-color: var(--grey-1200); }
-    .qr-panel {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      text-align: center;
-      gap: 12px;
-    }
-    .qr-panel img {
-      width: 220px;
-      height: 220px;
-      border-radius: 22px;
-      background: #fff;
-      padding: 10px;
-      border: 1px solid var(--outline-soft);
-      box-shadow: 0 12px 30px rgba(18,19,23,0.06);
-    }
-    .qr-panel span { font-size: 12.5px; color: var(--grey-800); }
-
-    /* Section 7: Bottom Deep Dark Starfield Download CTA (Exact Antigravity Signature) */
-    .bottom-cta-wrap { padding: 24px 0 88px; }
-    .bottom-dark-card {
-      position: relative;
-      border-radius: 36px;
-      background: var(--grey-1200);
-      color: #fff;
-      padding: clamp(88px, 12vw, 168px) clamp(24px, 6vw, 88px);
-      overflow: hidden;
-    }
-    #starfieldCanvas {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      pointer-events: none;
-    }
-    .bottom-dark-inner { position: relative; z-index: 2; max-width: 720px; }
-    .bottom-dark-inner h2 {
-      font-size: clamp(36px, 5.4vw, 68px);
-      font-weight: 500;
-      letter-spacing: -0.03em;
-      line-height: 1.08;
-      margin-bottom: 34px;
+    .stage-status {
       display: inline-flex;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .rainbow-cursor {
-      display: inline-block;
-      width: 4px;
-      height: 0.92em;
-      border-radius: 3px;
-      background: linear-gradient(180deg, #4285f4 0%, #34c759 35%, #fbbc05 70%, #ea4335 100%);
-      animation: blinkCursor 1.1s steps(2, start) infinite;
-    }
-    @keyframes blinkCursor { to { opacity: 0.15; } }
-    .bottom-dl-row { display: flex; flex-wrap: wrap; gap: 12px; }
-
-    /* Footer with Antigravity Floating Wordmark */
-    footer {
-      border-top: 1px solid var(--outline-soft);
-      padding: 64px 0 36px;
-      background: var(--grey-0);
-    }
-    .foot-top {
-      display: grid;
-      grid-template-columns: 1.3fr 1fr 1fr;
-      gap: 36px;
-      margin-bottom: 64px;
-    }
-    .foot-lead { font-size: 26px; font-weight: 500; letter-spacing: -0.02em; color: var(--grey-1200); }
-    .foot-col h4 { font-size: 13px; font-weight: 600; color: var(--grey-800); margin-bottom: 14px; }
-    .foot-col a { display: block; font-size: 14px; color: var(--grey-1000); padding: 5px 0; }
-    .foot-col a:hover { color: var(--blue); }
-
-    .giant-wordmark {
-      font-size: clamp(54px, 13.5vw, 188px);
+      gap: 10px;
+      padding: 7px 15px;
+      border-radius: 9999px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.1);
+      font-size: 13px;
       font-weight: 500;
-      letter-spacing: -0.045em;
-      line-height: 1;
-      color: var(--grey-1200);
-      user-select: none;
-      margin-bottom: 48px;
-      display: flex;
-      align-items: baseline;
     }
-    .float-e { display: inline-block; transform: translateY(-0.08em) rotate(-4deg); }
-    .float-r { display: inline-block; transform: translateY(-0.18em) rotate(8deg); color: var(--grey-1200); }
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--green);
+      box-shadow: 0 0 12px var(--green);
+      animation: dotBeat 2s ease-in-out infinite;
+    }
+    .stage-card.tripped .status-dot { background: var(--red); box-shadow: 0 0 14px var(--red); }
+    @keyframes dotBeat {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.28); opacity: 0.72; }
+    }
+    .stage-controls { display: flex; gap: 8px; }
+    .sim-btn {
+      padding: 8px 16px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255,255,255,0.16);
+      background: rgba(255,255,255,0.07);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all .22s var(--ease);
+    }
+    .sim-btn:hover { background: rgba(255,255,255,0.16); transform: translateY(-1px); }
+    .sim-btn.danger { border-color: rgba(239,68,68,0.52); color: #fca5a5; background: rgba(239,68,68,0.1); }
+    .sim-btn.danger:hover { background: rgba(239,68,68,0.22); }
+    .sim-btn.active-ok { border-color: rgba(52,199,89,0.5); color: #86efac; background: rgba(52,199,89,0.12); }
 
-    .foot-bottom {
+    .flow-arena {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 280px 1fr 280px;
+      gap: 16px;
+      align-items: center;
+      min-height: 276px;
+    }
+    .node-col { display: flex; flex-direction: column; gap: 16px; }
+    .app-node {
+      background: rgba(255,255,255,0.045);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 20px;
+      padding: 16px 18px;
+      transition: border-color .35s var(--ease), background .35s var(--ease), transform .35s var(--ease), box-shadow .35s;
+    }
+    .app-node.protected-active {
+      border-color: rgba(52,199,89,0.36);
+      box-shadow: 0 8px 28px rgba(52,199,89,0.06);
+    }
+    .stage-card.tripped .app-node.protected-active {
+      border-color: rgba(245,158,11,0.72);
+      background: rgba(245,158,11,0.09);
+      box-shadow: 0 12px 32px rgba(245,158,11,0.12);
+    }
+    .node-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 600; margin-bottom: 6px; }
+    .node-sub { font-size: 12px; color: #9ca3af; }
+    .chip-mini {
+      font-size: 10.5px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .chip-green { background: rgba(52,199,89,0.18); color: #4ade80; }
+    .chip-amber { background: rgba(245,158,11,0.22); color: #fbbf24; }
+    .chip-red { background: rgba(239,68,68,0.22); color: #f87171; }
+
+    .pipe-box {
+      position: relative;
+      height: 244px;
       display: flex;
-      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+    }
+    #flowCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .shield-core {
+      position: absolute;
+      left: 50%;
+      top: 29%;
+      transform: translate(-50%, -50%);
+      padding: 11px 18px;
+      border-radius: 18px;
+      background: rgba(14, 18, 28, 0.94);
+      border: 1px solid rgba(52,199,89,0.48);
+      box-shadow: 0 0 38px rgba(52,199,89,0.22);
+      text-align: center;
+      transition: all 0.42s var(--ease);
+      min-width: 174px;
+      backdrop-filter: blur(12px);
+    }
+    .stage-card.tripped .shield-core {
+      border-color: rgba(239,68,68,0.88);
+      box-shadow: 0 0 50px rgba(239,68,68,0.44);
+      transform: translate(-50%, -50%) scale(1.06);
+    }
+    .shield-core-title { font-size: 12.5px; font-weight: 600; color: #fff; }
+    .shield-core-sub { font-size: 11px; color: #4ade80; margin-top: 3px; }
+    .stage-card.tripped .shield-core-sub { color: #fca5a5; }
+
+    .pulse-bar {
+      position: relative;
+      z-index: 2;
+      margin-top: 22px;
+      padding-top: 16px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding-top: 22px;
-      border-top: 1px solid var(--outline-soft);
-      font-size: 13px;
-      color: var(--grey-800);
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: #9ca3af;
     }
-    .foot-bottom-links { display: flex; gap: 20px; flex-wrap: wrap; }
-    .foot-bottom-links a:hover { color: var(--grey-1200); }
+    .pulse-metrics { display: flex; gap: 20px; flex-wrap: wrap; }
+    .pulse-metrics b { color: #fff; font-weight: 600; margin-left: 4px; }
+    #waveCanvas { width: 220px; height: 28px; display: block; }
+
+    .ribbon-section { padding: 36px 0 116px; text-align: center; }
+    .ribbon-mask {
+      overflow: hidden;
+      mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+      padding: 32px 0 58px;
+    }
+    .ribbon-track {
+      display: flex;
+      gap: 20px;
+      width: max-content;
+      animation: marquee 30s linear infinite;
+    }
+    .ribbon-track:hover { animation-play-state: paused; }
+    @keyframes marquee {
+      from { transform: translateX(0); }
+      to { transform: translateX(-50%); }
+    }
+    .medallion {
+      width: 84px;
+      height: 84px;
+      border-radius: 50%;
+      background: rgba(183, 191, 217, 0.11);
+      border: 1px solid var(--line);
+      display: grid;
+      place-items: center;
+      color: var(--ink);
+      animation: waveBob 4s ease-in-out infinite;
+      transition: background .25s, border-color .25s;
+    }
+    .medallion:hover { background: #fff; border-color: var(--line-strong); box-shadow: 0 12px 26px rgba(18,19,23,0.06); }
+    .medallion:nth-child(2n) { animation-delay: -0.9s; }
+    .medallion:nth-child(3n) { animation-delay: -1.8s; }
+    .medallion:nth-child(4n) { animation-delay: -2.7s; }
+    @keyframes waveBob {
+      0%, 100% { transform: translateY(-12px); }
+      50% { transform: translateY(12px); }
+    }
+    .big-statement {
+      font-size: clamp(30px, 4.3vw, 56px);
+      font-weight: 450;
+      line-height: 1.16;
+      letter-spacing: -0.032em;
+      max-width: 900px;
+      margin: 0 auto;
+    }
+
+    .explorer { padding-bottom: 72px; }
+    .feat-row {
+      display: grid;
+      grid-template-columns: 0.84fr 1.16fr;
+      gap: clamp(32px, 6vw, 88px);
+      align-items: center;
+      padding: clamp(56px, 7.5vw, 102px) 0;
+      border-top: 1px solid var(--line);
+    }
+    .feat-kicker {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-3);
+      letter-spacing: 0.05em;
+      margin-bottom: 14px;
+      text-transform: uppercase;
+    }
+    .feat-copy h2 {
+      font-size: clamp(28px, 3.4vw, 44px);
+      font-weight: 500;
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      margin-bottom: 16px;
+      text-wrap: balance;
+    }
+    .feat-copy p {
+      font-size: 16px;
+      line-height: 1.62;
+      color: var(--ink-2);
+      max-width: 400px;
+    }
+
+    .rainbow-card {
+      position: relative;
+      border-radius: 36px;
+      padding: clamp(22px, 3vw, 36px);
+      background:
+        radial-gradient(circle at 12% 16%, rgba(66,133,244,0.25), transparent 46%),
+        radial-gradient(circle at 86% 18%, rgba(251,188,5,0.22), transparent 44%),
+        radial-gradient(circle at 84% 86%, rgba(52,199,89,0.22), transparent 44%),
+        radial-gradient(circle at 14% 84%, rgba(234,67,53,0.16), transparent 42%),
+        var(--surface);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+    .radar-panel {
+      position: relative;
+      background: rgba(255,255,255,0.92);
+      backdrop-filter: blur(18px);
+      border-radius: 24px;
+      border: 1px solid rgba(18,19,23,0.07);
+      padding: 20px;
+      box-shadow: 0 22px 54px rgba(18,19,23,0.07);
+      overflow: hidden;
+    }
+    .scan-beam {
+      position: absolute;
+      left: 0;
+      right: 0;
+      height: 60px;
+      background: linear-gradient(180deg, transparent, rgba(52,199,89,0.13), transparent);
+      animation: scanSweep 4s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes scanSweep {
+      0% { top: -60px; }
+      50% { top: calc(100% - 10px); }
+      100% { top: -60px; }
+    }
+    .cage-grid {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px;
+    }
+    .cage-tile {
+      border-radius: 14px;
+      border: 1px solid var(--line);
+      background: #fafbfd;
+      padding: 13px 15px;
+      cursor: pointer;
+      transition: border-color .32s var(--ease), background .32s, transform .32s var(--ease), box-shadow .32s;
+    }
+    .cage-tile:hover, .cage-tile.pulse-lit {
+      border-color: rgba(52,199,89,0.52);
+      background: #ffffff;
+      transform: translateY(-2px);
+      box-shadow: 0 8px 22px rgba(52,199,89,0.09);
+    }
+    .cage-top { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--ink-3); margin-bottom: 4px; }
+    .cage-ok { color: #1f8b3c; font-weight: 600; }
+    .cage-val { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+
+    .dark-demo-card {
+      position: relative;
+      border-radius: 36px;
+      padding: clamp(22px, 3vw, 36px);
+      background:
+        radial-gradient(circle at 20% 15%, rgba(50,121,249,0.22), transparent 52%),
+        radial-gradient(circle at 85% 85%, rgba(245,158,11,0.16), transparent 52%),
+        var(--ink);
+      color: #fff;
+      overflow: hidden;
+    }
+    .lock-stage {
+      background: rgba(24, 26, 34, 0.9);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 22px;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .lock-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: #9ca3af;
+    }
+    .lock-visual {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      padding: 18px 12px;
+      border-radius: 16px;
+      background: rgba(255,255,255,0.03);
+      border: 1px solid rgba(255,255,255,0.07);
+    }
+    .lock-box {
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(255,255,255,0.05);
+      text-align: center;
+    }
+    .lock-box strong { display: block; font-size: 14px; margin-bottom: 4px; }
+    .lock-box span { font-size: 11.5px; color: #9ca3af; }
+    .lock-ring {
+      width: 68px;
+      height: 68px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      border: 2px solid #f59e0b;
+      background: rgba(245,158,11,0.14);
+      color: #fbbf24;
+      transition: all 0.45s var(--ease);
+      box-shadow: 0 0 28px rgba(245,158,11,0.28);
+    }
+    .lock-ring.scanning {
+      border-color: #3279f9;
+      background: rgba(50,121,249,0.18);
+      color: #60a5fa;
+      box-shadow: 0 0 32px rgba(50,121,249,0.38);
+      transform: scale(1.06);
+    }
+    .lock-ring.unlocked {
+      border-color: #34c759;
+      background: rgba(52,199,89,0.16);
+      color: #4ade80;
+      box-shadow: 0 0 32px rgba(52,199,89,0.34);
+    }
+    .lock-steps {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+    }
+    .lock-step {
+      padding: 11px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.07);
+      font-size: 12px;
+      color: #9ca3af;
+      cursor: pointer;
+      transition: all .28s var(--ease);
+      text-align: left;
+    }
+    .lock-step:hover { background: rgba(255,255,255,0.08); }
+    .lock-step.active {
+      background: rgba(255,255,255,0.12);
+      border-color: rgba(255,255,255,0.3);
+      color: #fff;
+    }
+    .lock-step b { display: block; font-size: 12.5px; margin-bottom: 2px; }
+
+    .orbit-card {
+      position: relative;
+      border-radius: 36px;
+      padding: 34px;
+      min-height: 394px;
+      background:
+        radial-gradient(circle at 50% 45%, rgba(50,121,249,0.28), transparent 60%),
+        #0a0f1c;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 24px;
+      overflow: hidden;
+      color: #fff;
+    }
+    .orbit-rings {
+      position: relative;
+      width: 224px;
+      height: 224px;
+      display: grid;
+      place-items: center;
+    }
+    .o-ring {
+      position: absolute;
+      border-radius: 50%;
+      border: 1px solid rgba(255,255,255,0.12);
+    }
+    .o-ring.r1 { inset: 0; animation: spinSlow 24s linear infinite; }
+    .o-ring.r2 { inset: 34px; border-style: dashed; border-color: rgba(52,199,89,0.38); animation: spinSlow 17s linear infinite reverse; }
+    .o-ring.r3 { inset: 70px; border-color: rgba(50,121,249,0.48); }
+    .o-dot {
+      position: absolute;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #4ade80;
+      box-shadow: 0 0 14px #4ade80;
+      top: -5px;
+      left: 50%;
+      transform: translateX(-50%);
+    }
+    .o-ring.r2 .o-dot { background: #60a5fa; box-shadow: 0 0 14px #60a5fa; }
+    @keyframes spinSlow { to { transform: rotate(360deg); } }
+    .orbit-center { text-align: center; z-index: 2; }
+    .orbit-center strong { display: block; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+    .orbit-center span { font-size: 11.5px; color: #9ca3af; }
+    .diag-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      max-width: 460px;
+    }
+    .diag-pill {
+      padding: 7px 13px;
+      border-radius: 9999px;
+      font-size: 12.5px;
+      background: rgba(255,255,255,0.08);
+      border: 1px solid rgba(255,255,255,0.12);
+      color: #e5e7eb;
+      cursor: pointer;
+      transition: all .22s var(--ease);
+    }
+    .diag-pill:hover, .diag-pill.lit {
+      background: rgba(255,255,255,0.2);
+      border-color: rgba(255,255,255,0.34);
+      color: #fff;
+      transform: translateY(-2px);
+    }
+
+    .split {
+      border-top: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .split-box {
+      position: relative;
+      padding: clamp(64px, 8vw, 112px) clamp(24px, 5vw, 72px);
+      overflow: hidden;
+    }
+    .split-box:first-child { border-right: 1px solid var(--line); background: var(--surface); }
+    .dot-matrix {
+      position: absolute;
+      inset: 0;
+      background-image: radial-gradient(rgba(18,19,23,0.16) 1px, transparent 1px);
+      background-size: 22px 22px;
+      opacity: 0.45;
+      pointer-events: none;
+    }
+    .split-inner { position: relative; z-index: 2; max-width: 420px; }
+    .micro-tag {
+      display: inline-block;
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: #fff;
+      color: var(--ink-2);
+      margin-bottom: 18px;
+    }
+    .split-inner h3 {
+      font-size: clamp(28px, 3vw, 40px);
+      font-weight: 500;
+      letter-spacing: -0.028em;
+      line-height: 1.15;
+      margin-bottom: 12px;
+    }
+    .split-inner p { font-size: 15.5px; color: var(--ink-2); margin-bottom: 26px; line-height: 1.6; }
+
+    .comm-sec { padding: 88px 0 44px; }
+    .comm-card {
+      background: var(--surface);
+      border-radius: 36px;
+      padding: clamp(32px, 5vw, 60px);
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+    .comm-card h2 {
+      font-size: clamp(28px, 3.2vw, 40px);
+      font-weight: 500;
+      letter-spacing: -0.028em;
+      margin-bottom: 10px;
+    }
+    .comm-card p { font-size: 16px; color: var(--ink-2); margin-bottom: 22px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+    .chip {
+      padding: 7px 14px;
+      border-radius: 9999px;
+      background: #fff;
+      border: 1px solid var(--line);
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all .22s var(--ease);
+    }
+    .chip:hover { border-color: var(--line-strong); }
+    .chip.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+    .qr-col { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }
+    .qr-col img {
+      width: 216px;
+      height: 216px;
+      border-radius: 22px;
+      background: #fff;
+      padding: 10px;
+      border: 1px solid var(--line);
+      box-shadow: 0 14px 36px rgba(18,19,23,0.06);
+      transition: transform .35s var(--ease);
+    }
+    .qr-col img:hover { transform: scale(1.03); }
+    .qr-col span { font-size: 12.5px; color: var(--ink-3); }
+
+    .cta-sec { padding: 20px 0 92px; }
+    .cta-dark {
+      position: relative;
+      border-radius: 36px;
+      background: var(--ink);
+      color: #fff;
+      padding: clamp(92px, 13vw, 172px) clamp(24px, 6vw, 88px);
+      overflow: hidden;
+    }
+    #starCanvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .cta-inner { position: relative; z-index: 2; }
+    .cta-inner h2 {
+      font-size: clamp(38px, 5.8vw, 74px);
+      font-weight: 500;
+      letter-spacing: -0.035em;
+      line-height: 1.06;
+      margin-bottom: 36px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .caret-bar {
+      display: inline-block;
+      width: 4px;
+      height: 0.9em;
+      border-radius: 4px;
+      background: linear-gradient(180deg, #4285f4 0%, #34c759 35%, #fbbc05 70%, #ea4335 100%);
+      animation: caretPulse 1s steps(2, start) infinite;
+    }
+    @keyframes caretPulse { to { opacity: 0.12; } }
+    .cta-btns { display: flex; flex-wrap: wrap; gap: 12px; }
+
+    footer { border-top: 1px solid var(--line); padding: 64px 0 34px; }
+    .f-top {
+      display: grid;
+      grid-template-columns: 1.4fr 1fr 1fr;
+      gap: 32px;
+      margin-bottom: 56px;
+    }
+    .f-lead { font-size: 26px; font-weight: 500; letter-spacing: -0.02em; }
+    .f-col h4 { font-size: 12.5px; font-weight: 600; color: var(--ink-3); margin-bottom: 12px; }
+    .f-col a { display: block; font-size: 14px; color: var(--ink); padding: 5px 0; transition: color .15s; }
+    .f-col a:hover { color: var(--blue); }
+    .wordmark {
+      font-size: clamp(50px, 13.4vw, 190px);
+      font-weight: 500;
+      letter-spacing: -0.048em;
+      line-height: 0.98;
+      margin-bottom: 44px;
+      display: flex;
+      align-items: baseline;
+      user-select: none;
+      padding-top: 18px;
+    }
+    .wm-char {
+      display: inline-block;
+      transition: transform 0.65s var(--ease);
+      will-change: transform;
+      cursor: default;
+    }
+    .f-bot {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 14px;
+      padding-top: 20px;
+      border-top: 1px solid var(--line);
+      font-size: 13px;
+      color: var(--ink-3);
+    }
+    .f-bot-links { display: flex; gap: 20px; }
+    .f-bot-links a:hover { color: var(--ink); }
 
     @media (max-width: 960px) {
       .nav-links { display: none; }
-      .mock-body, .explorer-row, .split-section, .community-card, .foot-top { grid-template-columns: 1fr; }
-      .split-col:first-child { border-right: none; border-bottom: 1px solid var(--outline-soft); }
-      .medallion-strip { gap: 10px; }
-      .medallion { width: 60px; height: 60px; }
+      .flow-arena, .feat-row, .split, .comm-card, .f-top { grid-template-columns: 1fr; }
+      .pipe-box { height: 150px; }
+      .split-box:first-child { border-right: none; border-bottom: 1px solid var(--line); }
     }
   </style>
 </head>
 <body>
-  <header class="site-header">
-    <div class="wrap nav-row">
-      <div class="nav-left">
+  <header class="header">
+    <div class="wrap nav">
+      <div class="nav-l">
         <a href="#" class="brand">
           <img src="./assets/logo.png" alt="CleanKeeper" />
           <span>CleanKeeper</span>
         </a>
         <nav class="nav-links">
-          <a href="#features">核心防线</a>
+          <a href="#demo">动态演示</a>
+          <a href="#features">隔离防线</a>
           <a href="#lock">冷启动锁</a>
-          <a href="#diagnostics">网络诊断</a>
-          <a href="#community">AI 交流社群</a>
-          <a id="navGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub</a>
+          <a href="#community">AI 社群</a>
+          <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub</a>
         </nav>
       </div>
-      <div class="nav-right">
-        <a href="./admin/" class="pill-btn pill-tonal">管理中台 ↗</a>
-        <a href="#download-cta" class="pill-btn pill-primary">立即下载 ↓</a>
+      <div class="nav-r">
+        <a href="./admin/" class="pill pill-soft">管理中台 ↗</a>
+        <a href="#download" class="pill pill-black">下载 ↓</a>
       </div>
     </div>
-    <div id="announceBar" class="announce-bar">
-      <span class="new-chip">✦ NEW</span>
+    <div id="announceBar" class="announce">
+      <span class="tag-new">✦ NEW</span>
       <span id="announceText">CleanKeeper v1.0.0 正式开源发布 · Windows 与 macOS 双端免费下载</span>
-      <a id="announceLink" href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener" class="announce-link">查看发布 →</a>
-      <button class="announce-close" aria-label="关闭" onclick="document.getElementById('announceBar').classList.add('hidden')">×</button>
+      <a id="announceLink" href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener">查看版本 →</a>
+      <button class="announce-x" onclick="document.getElementById('announceBar').classList.add('hidden')">×</button>
     </div>
   </header>
 
   <section class="hero">
-    <canvas id="heroParticles"></canvas>
-    <div class="hero-inner">
-      <div class="hero-brand-row">
+    <canvas id="antigravityCanvas"></canvas>
+    <div class="hero-content">
+      <div class="hero-logo-lockup">
         <img src="./assets/logo.png" alt="CleanKeeper" />
         <span>CleanKeeper</span>
       </div>
-      <h1>给 AI 工具的每一条连接，<br />带来零泄露的安心守护</h1>
-      <p class="hero-sub">
-        开源、永久免费的跨平台网络纯净守护与防封熔断平台。将 8 项实时隔离防线、三层冷启动防泄露锁与 11 项专业网络诊断融于一体。
-      </p>
-      <div class="hero-ctas">
-        <a id="heroWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-primary pill-lg">
-          下载 Windows 版 (.exe) ↓
+      <h1>网络纯净守护，<br />零泄露安心创作</h1>
+      <div class="hero-actions">
+        <a id="heroWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-black pill-lg">
+          下载 Windows 版 ↓
         </a>
-        <a id="heroMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-tonal pill-lg">
-          下载 macOS 版 (.dmg)
+        <a id="heroMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-soft pill-lg">
+          下载 macOS 版
         </a>
       </div>
-      <a href="#features" class="glass-callout">
-        <span class="callout-dots">
+      <a href="#demo" class="hero-glass">
+        <span class="g-dots">
           <i style="background:#4285f4"></i>
           <i style="background:#34c759"></i>
           <i style="background:#fbbc05"></i>
           <i style="background:#ea4335"></i>
         </span>
-        <span id="heroMeta">支持 Claude Desktop、Orca、Cursor、ChatGPT 等海外工具 · MIT 开源免费</span>
-        <span class="callout-arrow">→</span>
+        <span>专为 Claude、Orca、Cursor 打造 · MIT 开源免费</span>
+        <span class="glass-go">→</span>
       </a>
     </div>
   </section>
 
-  <section class="showcase-section">
+  <section id="demo" class="stage-section">
     <div class="wrap">
-      <div class="obsidian-card">
-        <div class="obsidian-grid-bg"></div>
-        <div class="mock-shell">
-          <div class="mock-bar">
-            <div class="mac-dots">
-              <span style="background:#ff5f56"></span>
-              <span style="background:#ffbd2e"></span>
-              <span style="background:#27c93f"></span>
-            </div>
-            <span>CleanKeeper · 实时隔离守护总览</span>
-            <span style="color:#4ade80;font-weight:600;">● 守护中 · 0 泄露</span>
+      <div id="killStage" class="stage-card">
+        <div class="stage-grid"></div>
+        <div class="stage-top">
+          <div class="stage-status">
+            <span class="status-dot"></span>
+            <span id="stageStatusText">守护中 · US 纯净出口 · 42ms · 0 泄露</span>
           </div>
-          <div class="mock-body">
-            <div class="mock-hero-box">
-              <div class="score-row">
-                <div class="ring-gauge"><div class="ring-inner">92</div></div>
-                <div>
-                  <div class="mock-ip">US · 纯净住宅出口</div>
-                  <div class="mock-badge-green">● 环境纯净 · 已锁定出口 IP</div>
-                </div>
+          <div class="stage-controls">
+            <button id="btnSimTrip" type="button" class="sim-btn danger">模拟代理掉线</button>
+            <button id="btnSimRecover" type="button" class="sim-btn active-ok">恢复代理</button>
+          </div>
+        </div>
+
+        <div class="flow-arena">
+          <div class="node-col">
+            <div class="app-node protected-active">
+              <div class="node-title">
+                <span>Claude / Orca / Cursor</span>
+                <span id="claudeBadge" class="chip-mini chip-green">正常联网</span>
               </div>
-              <div>
-                <div style="display:flex;justify-content:space-between;font-size:11.5px;color:#b2bbc5;margin-bottom:6px;">
-                  <span>● 线路脉搏实时心跳</span>
-                  <span style="color:#4ade80;font-family:monospace;">42ms · 零抖动</span>
-                </div>
-                <svg class="pulse-svg" viewBox="0 0 360 42" fill="none">
-                  <path d="M0 28 C35 25, 60 12, 95 22 C130 32, 165 14, 200 18 C235 22, 270 10, 305 16 C330 20, 348 15, 360 14" stroke="#34c759" stroke-width="2.5" stroke-linecap="round" />
-                </svg>
-              </div>
+              <div id="claudeSub" class="node-sub">防封守护 · 窗口保持运行</div>
             </div>
-            <div class="mock-checks">
-              <div class="mock-chk">
-                <div class="mock-chk-top"><span>出口禁区隔离</span><span class="mock-chk-ok">合规</span></div>
-                <div class="mock-chk-val">US · 非受限地区</div>
+            <div class="app-node">
+              <div class="node-title">
+                <span>微信 / 飞书 / 剪映</span>
+                <span class="chip-mini chip-green">免熔断</span>
               </div>
-              <div class="mock-chk">
-                <div class="mock-chk-top"><span>冷启动离线锁</span><span class="mock-chk-ok">已守护</span></div>
-                <div class="mock-chk-val">Claude / Orca 放行</div>
-              </div>
-              <div class="mock-chk">
-                <div class="mock-chk-top"><span>公网 IPv6 旁路</span><span class="mock-chk-ok">代理接管</span></div>
-                <div class="mock-chk-val">海外出口零旁路</div>
-              </div>
-              <div class="mock-chk">
-                <div class="mock-chk-top"><span>DNS 与时区指纹</span><span class="mock-chk-ok">已一致</span></div>
-                <div class="mock-chk-val">代理接管 · 无泄露</div>
-              </div>
+              <div class="node-sub">白名单放行 · 绝不误关</div>
             </div>
           </div>
+
+          <div class="pipe-box">
+            <canvas id="flowCanvas"></canvas>
+            <div class="shield-core">
+              <div id="shieldTitle" class="shield-core-title">CleanKeeper 守护中</div>
+              <div id="shieldSub" class="shield-core-sub">实时巡检 · 放行海外隧道</div>
+            </div>
+          </div>
+
+          <div class="node-col">
+            <div id="exitNode" class="app-node protected-active">
+              <div class="node-title">
+                <span id="exitName">US 洛杉矶出口</span>
+                <span id="exitPill" class="chip-mini chip-green">92分</span>
+              </div>
+              <div id="exitSub" class="node-sub">TUN 虚拟网卡 · 双出口一致</div>
+            </div>
+            <div class="app-node">
+              <div class="node-title">
+                <span>国内直连网络</span>
+                <span class="chip-mini chip-green">稳定</span>
+              </div>
+              <div class="node-sub">日常聊天办公互不干扰</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="pulse-bar">
+          <div class="pulse-metrics">
+            <span>线路状态 <b id="pmState">在线</b></span>
+            <span>拦截耗时 <b id="pmReact">120ms</b></span>
+            <span>泄露流量 <b id="pmLeak">0 B</b></span>
+          </div>
+          <canvas id="waveCanvas"></canvas>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="statement-section">
-    <div class="wrap">
-      <div class="medallion-strip" aria-hidden="true">
+  <section class="ribbon-section">
+    <div class="ribbon-mask">
+      <div class="ribbon-track" aria-hidden="true">
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
-        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></div>
+        <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 12.55a11 11 0 0 1 14.08 0M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg></div>
         <div class="medallion"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="5 3 19 12 5 21 5 3"/></svg></div>
       </div>
-      <p class="statement-text">
-        CleanKeeper 是面向 AI 时代的开源网络纯净守护平台，让你告别代理掉线、节点漂移与冷启动封号焦虑。
+    </div>
+    <div class="wrap">
+      <p class="big-statement reveal">
+        把复杂的防封隔离做成无感体验，<br />专注 AI 时代真正重要的创作。
       </p>
     </div>
   </section>
 
-  <section id="features" class="explorer-section">
+  <section id="features" class="explorer">
     <div class="wrap">
-      <!-- Pillar 1 -->
-      <div class="explorer-row">
-        <div class="explorer-copy">
-          <span class="explorer-eyebrow">01 · Cage 隔离防线</span>
-          <h2>8 项实时防泄露监测，异常一目了然</h2>
-          <p>
-            不只是静态查 IP，而是 24 小时持续盯守你的网络环境。每张防线卡片均可点击查看详细原理与实测数据，直接告诉你当前是否需要调整。
-          </p>
-          <ul class="explorer-list">
-            <li><span class="dot"></span>实时拦截 CN / HK / MO 等受限出口与节点悄悄漂移</li>
-            <li><span class="dot"></span>实测对外 IPv6 出口，精准区分代理接管与真实旁路泄露</li>
-            <li><span class="dot"></span>1.5 秒级监测系统网卡与路由变动，VPN 掉线瞬间响应</li>
-          </ul>
+      <div class="feat-row reveal">
+        <div class="feat-copy">
+          <div class="feat-kicker">01 · Cage 隔离引擎</div>
+          <h2>8 项实时防线，全自动巡检</h2>
+          <p>覆盖禁区拦截、IP 锁定、IPv6 旁路、DNS 与时区指纹，漂移即刻熔断。</p>
         </div>
-        <div class="halo-card">
-          <div class="halo-inner">
-            <div style="font-size:13px;font-weight:600;margin-bottom:12px;display:flex;justify-content:space-between;">
-              <span>隔离防线状态（8 项）</span>
-              <span style="color:#1f8b3c;">全部就绪</span>
-            </div>
-            <div class="defense-mini-grid">
-              <div class="def-item"><div class="def-item-h"><span>出口禁区隔离</span><span class="def-pill">合规</span></div><div class="def-val">US · 非禁区</div></div>
-              <div class="def-item"><div class="def-item-h"><span>出口 IP 锁定</span><span class="def-pill">已锁定</span></div><div class="def-val">双出口一致</div></div>
-              <div class="def-item"><div class="def-item-h"><span>零直连隧道</span><span class="def-pill">TUN 接管</span></div><div class="def-val">Fail-Closed</div></div>
-              <div class="def-item"><div class="def-item-h"><span>网卡切换熔断</span><span class="def-pill">已就绪</span></div><div class="def-val">仅断应用网</div></div>
-              <div class="def-item"><div class="def-item-h"><span>公网 IPv6 旁路</span><span class="def-pill">已接管</span></div><div class="def-val">海外出口安全</div></div>
-              <div class="def-item"><div class="def-item-h"><span>DNS 泄露隔离</span><span class="def-pill">无泄露</span></div><div class="def-val">代理 DNS 接管</div></div>
+        <div class="rainbow-card">
+          <div class="radar-panel">
+            <div class="scan-beam"></div>
+            <div id="cageGrid" class="cage-grid">
+              <div class="cage-tile"><div class="cage-top"><span>出口禁区隔离</span><span class="cage-ok">合规</span></div><div class="cage-val">US · 非禁区</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>出口 IP 锁定</span><span class="cage-ok">已锁定</span></div><div class="cage-val">零漂移</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>零直连隧道</span><span class="cage-ok">TUN</span></div><div class="cage-val">Fail-Closed</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>网卡变动熔断</span><span class="cage-ok">1.5s</span></div><div class="cage-val">仅断应用网</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>公网 IPv6 旁路</span><span class="cage-ok">已接管</span></div><div class="cage-val">海外出口</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>DNS 泄露隔离</span><span class="cage-ok">无泄露</span></div><div class="cage-val">代理接管</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>时区指纹一致</span><span class="cage-ok">已匹配</span></div><div class="cage-val">UTC-8</div></div>
+              <div class="cage-tile"><div class="cage-top"><span>代理进程树</span><span class="cage-ok">干净</span></div><div class="cage-val">全树守护</div></div>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Pillar 2 -->
-      <div id="lock" class="explorer-row">
-        <div class="explorer-copy">
-          <span class="explorer-eyebrow">02 · 冷启动防泄露锁</span>
-          <h2>不开软件、忘了开代理，也一字节不泄露</h2>
-          <p>
-            针对最容易中招的「开机顺手双击 Claude 却忘了开代理」痛点，打造三层防误伤冷启动保护机制，同时提供毫秒级一键全解锁与卸载自动清规则。
-          </p>
-          <ul class="explorer-list">
-            <li><span class="dot" style="background:#ff9500"></span><strong>系统级离线断网锁</strong>：关闭 CleanKeeper 后仍禁止加锁应用直连</li>
-            <li><span class="dot" style="background:#3279f9"></span><strong>▶ 安全启动门禁</strong>：先做实时环境体检，全部绿灯才自动放行并拉起</li>
-            <li><span class="dot"></span><strong>开机静默自启守护</strong>：缩在右下角系统托盘或 macOS 菜单栏，右键直控</li>
-          </ul>
+      <div id="lock" class="feat-row reveal">
+        <div class="feat-copy">
+          <div class="feat-kicker">02 · 三层冷启动锁</div>
+          <h2>忘了开代理，也发不出一字节</h2>
+          <p>离线防火墙锁死直连，点「▶ 安全启动」体检通过才放行，支持一键全解锁。</p>
         </div>
-        <div class="dark-feature-card">
-          <div class="term-box">
-            <div class="term-head">
-              <div class="mac-dots">
-                <span style="background:#ff5f56"></span>
-                <span style="background:#ffbd2e"></span>
-                <span style="background:#27c93f"></span>
+        <div class="dark-demo-card">
+          <div class="lock-stage">
+            <div class="lock-bar">
+              <span>点击下方步骤切换演示</span>
+              <span id="lockStateLabel" style="color:#fbbf24;font-weight:600;">🔒 离线锁封禁中</span>
+            </div>
+            <div class="lock-visual">
+              <div class="lock-box">
+                <strong>Claude Desktop</strong>
+                <span id="lockLeftSub">直接双击尝试冷启动...</span>
               </div>
-              <span>cleankeeper-guard-engine</span>
+              <div id="lockRing" class="lock-ring">
+                <svg id="lockSvg" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </div>
+              <div class="lock-box">
+                <strong id="lockRightTitle">0 bytes 泄露</strong>
+                <span id="lockRightSub">系统防火墙底层拦截</span>
+              </div>
             </div>
-            <div class="term-body">
-              <div><span class="t-dim">09:00:01</span> <span class="t-amber">[OFFLINE-LOCK]</span> Claude.exe 出站封禁规则已上锁</div>
-              <div><span class="t-dim">09:00:12</span> <span class="t-red">[BLOCKED]</span> 拦截冷启动直连尝试 → 出口 CN（0 bytes 发出）</div>
-              <div><span class="t-dim">09:00:25</span> <span class="t-blue">[SAFE-LAUNCH]</span> 正在核验代理出口与 DNS / IPv6...</div>
-              <div><span class="t-dim">09:00:26</span> <span class="t-green">[PASS]</span> 出口 US · 纯净分 92 · 网卡稳定无波动</div>
-              <div><span class="t-dim">09:00:26</span> <span class="t-green">[UNLOCK]</span> 已自动放行离线锁并安全拉起 Claude Desktop</div>
-              <div><span class="t-dim">09:00:27</span> <span class="t-green">[WATCH]</span> 毫秒级心跳守护中 · 托盘绿标常亮</div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Pillar 3 -->
-      <div class="explorer-row">
-        <div class="explorer-copy">
-          <span class="explorer-eyebrow">03 · 温和断网与免熔断白名单</span>
-          <h2>默认「仅断应用网」，不关窗口、不误伤微信</h2>
-          <p>
-            触发熔断时默认仅通过应用层防火墙切断受保护软件的联网，不关闭你的编辑器或对话窗口；恢复代理并通过安全核验后秒速复网。
-          </p>
-          <ul class="explorer-list">
-            <li><span class="dot"></span>支持自动识别本机已安装软件与官方原版图标</li>
-            <li><span class="dot"></span>微信、飞书、剪映等自动归入「免熔断」白名单，引擎底层永久免疫</li>
-            <li><span class="dot"></span>解除熔断前自动核验网络恢复且无网卡波动（亦支持应急强制解除）</li>
-          </ul>
-        </div>
-        <div class="halo-card">
-          <div class="halo-inner">
-            <div style="font-size:13px;font-weight:600;margin-bottom:10px;display:flex;justify-content:space-between;">
-              <span>受保护应用</span>
-              <span style="color:#6e6e73;font-size:12px;">防封守护 · 免熔断</span>
-            </div>
-            <div class="app-row-mock">
-              <div style="display:flex;align-items:center;gap:8px;"><span>Claude Desktop</span><span class="app-tag-lock">🔒 离线锁</span></div>
-              <div class="toggle-on"></div>
-            </div>
-            <div class="app-row-mock">
-              <div style="display:flex;align-items:center;gap:8px;"><span>Orca</span><span class="app-tag-lock">🔒 离线锁</span></div>
-              <div class="toggle-on"></div>
-            </div>
-            <div class="app-row-mock">
-              <span>Cursor / Claude Code CLI</span>
-              <div class="toggle-on"></div>
-            </div>
-            <div class="app-row-mock">
-              <span>微信 · 飞书 · 剪映专业版</span>
-              <span class="app-tag-safe">免熔断</span>
+            <div class="lock-steps">
+              <button type="button" id="ls0" class="lock-step active"><b>1. 离线锁死</b>未开代理彻底断网</button>
+              <button type="button" id="ls1" class="lock-step"><b>2. ▶ 安全体检</b>校验出口 / DNS / IPv6</button>
+              <button type="button" id="ls2" class="lock-step"><b>3. 自动放行</b>开守护并安全拉起</button>
             </div>
           </div>
         </div>
       </div>
 
-      <!-- Pillar 4 -->
-      <div id="diagnostics" class="explorer-row">
-        <div class="explorer-copy">
-          <span class="explorer-eyebrow">04 · 一站式专业诊断</span>
-          <h2>11 项全栈网络诊断工具，内置免切网页</h2>
-          <p>
-            深度整合专业网络诊断工具箱，一个桌面软件即可完成从 IP 纯净度评分、Claude 专项风控到全球 20 节点 Ping 与 WebRTC 泄露排查的全部检测。
-          </p>
-          <a href="#download-cta" class="pill-btn pill-primary">立即免费下载体验</a>
+      <div class="feat-row reveal">
+        <div class="feat-copy">
+          <div class="feat-kicker">03 · 全栈网络诊断</div>
+          <h2>11 项专业工具，<br />内置即查</h2>
+          <p>Claude 风控、DNS / WebRTC 泄露、Cloudflare 节点与全球 Ping 一屏搞定。</p>
         </div>
-        <div class="dark-feature-card">
-          <div class="diag-chips">
-            <span class="diag-chip">IP 查询与分流</span>
-            <span class="diag-chip">Claude AI 专项检测</span>
-            <span class="diag-chip">IP 纯净度评分</span>
-            <span class="diag-chip">60 站点连通测试</span>
-            <span class="diag-chip">DNS 泄露检测</span>
-            <span class="diag-chip">WebRTC 泄露检测</span>
-            <span class="diag-chip">Cloudflare 边缘节点</span>
-            <span class="diag-chip">全球 20 节点 Ping</span>
-            <span class="diag-chip">31 平台服务状态</span>
-            <span class="diag-chip">WHOIS / RDAP 查询</span>
-            <span class="diag-chip">动态 SVG IP 卡片</span>
+        <div class="orbit-card">
+          <div class="orbit-rings">
+            <div class="o-ring r1"><span class="o-dot"></span></div>
+            <div class="o-ring r2"><span class="o-dot"></span></div>
+            <div class="o-ring r3"></div>
+            <div class="orbit-center">
+              <strong id="orbitPing">42ms</strong>
+              <span id="orbitNode">US · LAX 边缘节点</span>
+            </div>
+          </div>
+          <div class="diag-row" id="diagPills">
+            <span class="diag-pill lit" data-ms="92分" data-node="Claude 原生住宅 · 低风控">Claude AI 检测</span>
+            <span class="diag-pill" data-ms="42ms" data-node="US · LAX 边缘节点">IP 分流测试</span>
+            <span class="diag-pill" data-ms="0 泄露" data-node="代理 DNS 完全接管">DNS 泄露</span>
+            <span class="diag-pill" data-ms="0 暴露" data-node="本地内网 IP 已隐藏">WebRTC 泄露</span>
+            <span class="diag-pill" data-ms="36ms" data-node="JP · NRT 东京节点">Cloudflare 节点</span>
+            <span class="diag-pill" data-ms="51ms" data-node="SG · SIN 新加坡节点">全球 Ping</span>
+            <span class="diag-pill" data-ms="ISP" data-node="原生住宅宽带段">WHOIS 查询</span>
           </div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="split-section">
-    <div class="split-col">
-      <div class="split-dots-bg"></div>
-      <div class="split-content">
-        <span class="tiny-badge">MIT 开源 · 永久免费</span>
-        <h3>面向每一位 AI 创作者与开发者</h3>
-        <p>所有源代码公开可审计，安装包由 GitHub Actions 自动编译构建，无广告、无订阅费，支持 Windows 与 macOS 原生托盘静默运行。</p>
-        <a href="#download-cta" class="pill-btn pill-primary">免费下载客户端</a>
+  <section class="split">
+    <div class="split-box reveal">
+      <div class="dot-matrix"></div>
+      <div class="split-inner">
+        <span class="micro-tag">MIT 开源 · 永久免费</span>
+        <h3>个人开发者与创作者</h3>
+        <p>源代码公开可审计，Windows 与 macOS 原生托盘静默运行，零广告零付费。</p>
+        <a href="#download" class="pill pill-black">免费下载</a>
       </div>
     </div>
-    <div class="split-col">
-      <div class="split-content">
-        <span class="tiny-badge">开源工具生态</span>
-        <h3>不止 CleanKeeper，与灵犀提词等工具共同进化</h3>
-        <p>坚持开源精神，希望更多国内小伙伴能用好这一代 AI 工具，做出属于自己的一份事业。欢迎加入交流社群一起共创下一个效率神器。</p>
-        <a href="#community" class="pill-btn pill-tonal">加入 AI 交流社群</a>
+    <div class="split-box reveal reveal-d1">
+      <div class="split-inner">
+        <span class="micro-tag">开源共创生态</span>
+        <h3>CleanKeeper & 灵犀提词</h3>
+        <p>希望更多国内小伙伴用好 AI 工具，做出属于自己的一份事业。</p>
+        <a href="#community" class="pill pill-soft">加入交流社群</a>
       </div>
     </div>
   </section>
 
-  <section id="community" class="community-section">
+  <section id="community" class="comm-sec">
     <div class="wrap">
-      <div class="community-card">
+      <div class="comm-card reveal">
         <div>
           <h2 id="commTitle">高质量 AI 资源交流社群</h2>
-          <p id="commSlogan">
-            一起迈向无限可能的 AI 时代。在这里分享 Claude / Cursor 实战经验、防封配置心得、以及更多开源免费 AI 工具的内测名额。
-          </p>
-          <div class="topic-chips">
-            <span class="topic-chip active">✓ 全部动态</span>
-            <span class="topic-chip">Claude 防封实战</span>
-            <span class="topic-chip">AI 编程与 Agent</span>
-            <span class="topic-chip">灵犀直播提词</span>
-            <span class="topic-chip">开源共创</span>
+          <p id="commSlogan">一起迈向无限可能的 AI 时代。</p>
+          <div class="chips" id="topicChips">
+            <span class="chip active">✓ 全部交流</span>
+            <span class="chip">Claude 防封</span>
+            <span class="chip">AI Agent 实战</span>
+            <span class="chip">灵犀提词</span>
+            <span class="chip">开源共建</span>
           </div>
-          <a id="commGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener" class="pill-btn pill-primary">前往 GitHub 点亮 Star ↗</a>
+          <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener" class="pill pill-black">前往 GitHub 仓库 ↗</a>
         </div>
-        <div class="qr-panel">
-          <img id="commQrImg" src="./assets/community-qr.png" alt="CleanKeeper AI 交流社群二维码" />
-          <span>微信扫码添加好友，备注 CleanKeeper 即可交流入群</span>
+        <div class="qr-col">
+          <img id="commQrImg" src="./assets/community-qr.png" alt="CleanKeeper AI 交流社群" />
+          <span>微信扫码添加好友，备注 CleanKeeper 入群</span>
         </div>
       </div>
     </div>
   </section>
 
-  <section id="download-cta" class="bottom-cta-wrap">
+  <section id="download" class="cta-sec">
     <div class="wrap">
-      <div class="bottom-dark-card">
-        <canvas id="starfieldCanvas"></canvas>
-        <div class="bottom-dark-inner">
-          <h2><span>下载 CleanKeeper</span><span class="rainbow-cursor" aria-hidden="true"></span></h2>
-          <div class="bottom-dl-row">
-            <a id="bottomWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-white pill-lg">
-              下载 Windows 安装版 (.exe)
+      <div class="cta-dark reveal">
+        <canvas id="starCanvas"></canvas>
+        <div class="cta-inner">
+          <h2><span>下载 CleanKeeper</span><span class="caret-bar"></span></h2>
+          <div class="cta-btns">
+            <a id="bottomWin" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-white pill-lg">
+              下载 Windows 版 (.exe)
             </a>
-            <a id="bottomMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill-btn pill-dark-tonal pill-lg">
-              下载 macOS 通用版 (.dmg)
+            <a id="bottomMac" href="https://github.com/WX9988/CleanKeeper/releases/latest" class="pill pill-ghost-dark pill-lg">
+              下载 macOS 版 (.dmg)
             </a>
           </div>
         </div>
@@ -1079,119 +1202,483 @@
 
   <footer>
     <div class="wrap">
-      <div class="foot-top">
-        <div class="foot-lead">安心守护每一次连接</div>
-        <div class="foot-col">
-          <h4>产品功能</h4>
+      <div class="f-top">
+        <div class="f-lead">安心守护每一次连接</div>
+        <div class="f-col">
+          <h4>产品</h4>
+          <a href="#demo">动态演示</a>
           <a href="#features">8 项隔离防线</a>
-          <a href="#lock">三层冷启动锁</a>
-          <a href="#diagnostics">11 项专业网络诊断</a>
-          <a href="#download-cta">Windows & macOS 下载</a>
+          <a href="#lock">冷启动离线锁</a>
+          <a href="#download">双端下载</a>
         </div>
-        <div class="foot-col">
-          <h4>开源与资源</h4>
-          <a id="footGithub" href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub 开源仓库</a>
-          <a id="footReleases" href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener">版本更新日志</a>
+        <div class="f-col">
+          <h4>开源与社区</h4>
+          <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub 源码</a>
+          <a href="https://github.com/WX9988/CleanKeeper/releases" target="_blank" rel="noopener">发行版本</a>
           <a href="#community">AI 交流社群</a>
-          <a href="./admin/">统一多软件管理中台</a>
+          <a href="./admin/">统一管理中台</a>
         </div>
       </div>
 
-      <div class="giant-wordmark" aria-hidden="true">
-        <span>CleanKeep</span><span class="float-e">e</span><span class="float-r">r</span>
-      </div>
+      <div id="wordmark" class="wordmark" aria-hidden="true"></div>
 
-      <div class="foot-bottom">
-        <div>© 2026 CleanKeeper Contributors · MIT Open Source License</div>
-        <div class="foot-bottom-links">
+      <div class="f-bot">
+        <div>© 2026 CleanKeeper Contributors · MIT License</div>
+        <div class="f-bot-links">
           <a href="https://github.com/WX9988/CleanKeeper" target="_blank" rel="noopener">GitHub</a>
           <a href="#community">AI 社群</a>
-          <a href="./admin/">管理后台</a>
+          <a href="./admin/">管理中台</a>
         </div>
       </div>
     </div>
   </footer>
 
   <script>
-    /* 1. Google Antigravity-style Interactive Multicolor Radial Particle Burst */
-    (function initHeroCanvas() {
-      const canvas = document.getElementById('heroParticles');
-      if (!canvas) return;
-      const ctx = canvas.getContext('2d');
-      const colors = ['#3279f9', '#4285f4', '#34c759', '#fbbc05', '#ea4335', '#9334e6'];
-      let w = 0, h = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
-      let mx = 0.5, my = 0.5;
-      const particles = [];
+    (function initReveal() {
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach((e) => {
+          if (e.isIntersecting) {
+            e.target.classList.add('in');
+            obs.unobserve(e.target);
+          }
+        });
+      }, { threshold: 0.01, rootMargin: '0px 0px 140px 0px' });
+      document.querySelectorAll('.reveal').forEach((el) => obs.observe(el));
+    })();
 
-      function resize() {
-        const rect = canvas.parentElement.getBoundingClientRect();
-        w = rect.width;
-        h = rect.height;
-        canvas.width = w * dpr;
-        canvas.height = h * dpr;
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      }
-
-      function seed() {
-        particles.length = 0;
-        const count = Math.min(130, Math.max(70, Math.floor((w * h) / 9000)));
-        for (let i = 0; i < count; i++) {
-          const angle = Math.random() * Math.PI * 2;
-          const ring = 0.24 + Math.random() * 0.44;
-          particles.push({
-            angle,
-            ring,
-            speed: (Math.random() * 0.0014 + 0.0005) * (Math.random() > 0.5 ? 1 : -1),
-            drift: Math.random() * Math.PI * 2,
-            len: 5 + Math.random() * 9,
-            thick: 1.8 + Math.random() * 1.6,
-            color: colors[i % colors.length],
-            alpha: 0.35 + Math.random() * 0.5,
-          });
-        }
-      }
-
-      window.addEventListener('mousemove', (e) => {
-        mx = e.clientX / Math.max(1, window.innerWidth);
-        my = e.clientY / Math.max(1, window.innerHeight);
+    (function initScrollScale() {
+      const card = document.getElementById('killStage');
+      if (!card) return;
+      let curScale = 0.94;
+      card.addEventListener('mousemove', (e) => {
+        const r = card.getBoundingClientRect();
+        card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
+        card.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
       }, { passive: true });
-
-      resize();
-      seed();
-      window.addEventListener('resize', () => { resize(); seed(); });
-
-      function tick(t) {
-        ctx.clearRect(0, 0, w, h);
-        const cx = w * (0.5 + (mx - 0.5) * 0.04);
-        const cy = h * (0.48 + (my - 0.5) * 0.04);
-        const rxBase = Math.max(w, h) * 0.62;
-        const ryBase = Math.max(w * 0.42, h * 0.58);
-
-        for (const p of particles) {
-          p.angle += p.speed;
-          const pulse = 1 + Math.sin(t * 0.0012 + p.drift) * 0.045;
-          const x = cx + Math.cos(p.angle) * rxBase * p.ring * pulse;
-          const y = cy + Math.sin(p.angle) * ryBase * p.ring * pulse;
-          const rot = Math.atan2(y - cy, x - cx);
-
-          ctx.save();
-          ctx.translate(x, y);
-          ctx.rotate(rot);
-          ctx.globalAlpha = p.alpha;
-          ctx.fillStyle = p.color;
-          ctx.beginPath();
-          ctx.roundRect(-p.len / 2, -p.thick / 2, p.len, p.thick, p.thick / 2);
-          ctx.fill();
-          ctx.restore();
-        }
+      function tick() {
+        const rect = card.getBoundingClientRect();
+        const vh = window.innerHeight || 800;
+        const progress = Math.max(0, Math.min(1, (vh - rect.top) / (vh * 0.65)));
+        const target = 0.935 + progress * 0.065;
+        curScale += (target - curScale) * 0.12;
+        card.style.transform = 'scale(' + curScale.toFixed(4) + ')';
         requestAnimationFrame(tick);
       }
       requestAnimationFrame(tick);
     })();
 
-    /* 2. Bottom Dark Card Starfield Canvas */
-    (function initStarfield() {
-      const canvas = document.getElementById('starfieldCanvas');
+    (function initHeroPhysics() {
+      const canvas = document.getElementById('antigravityCanvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      let w = 0, h = 0, dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const mouse = { x: -9999, y: -9999, active: false };
+      const pts = [];
+
+      function spatialColor(xRatio) {
+        if (xRatio < 0.28) return '#3b6df6';
+        if (xRatio < 0.45) return '#6366f1';
+        if (xRatio < 0.6) return '#9353d3';
+        if (xRatio < 0.76) return '#e14d5c';
+        if (xRatio < 0.9) return '#f59e0b';
+        return '#fbbc05';
+      }
+
+      function setup() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        w = rect.width; h = rect.height;
+        canvas.width = w * dpr; canvas.height = h * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        pts.length = 0;
+        const count = Math.min(310, Math.max(165, Math.floor((w * h) / 3600)));
+        const cx = w * 0.5, cy = h * 0.5;
+        for (let i = 0; i < count; i++) {
+          const theta = Math.random() * Math.PI * 2;
+          const ring = 0.26 + Math.pow(Math.random(), 0.72) * 0.54;
+          const bx = cx + Math.cos(theta) * Math.max(w * 0.56, 360) * ring;
+          const by = cy + Math.sin(theta) * Math.max(h * 0.64, 280) * ring;
+          pts.push({
+            theta,
+            ring,
+            x: bx, y: by,
+            vx: 0, vy: 0,
+            omega: (0.00038 + Math.random() * 0.00075) * (i % 3 === 0 ? -1 : 1),
+            phase: Math.random() * Math.PI * 2,
+            len: 5.5 + Math.random() * 10.5,
+            thick: 1.8 + Math.random() * 1.9,
+            alpha: 0.26 + Math.random() * 0.64,
+          });
+        }
+      }
+
+      window.addEventListener('mousemove', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        mouse.x = e.clientX - rect.left;
+        mouse.y = e.clientY - rect.top;
+        mouse.active = mouse.y >= -40 && mouse.y <= h + 40;
+      }, { passive: true });
+      window.addEventListener('mouseleave', () => { mouse.active = false; });
+
+      setup();
+      window.addEventListener('resize', setup);
+
+      function render(t) {
+        ctx.clearRect(0, 0, w, h);
+        const cx = w * 0.5, cy = h * 0.5;
+        const rx = Math.max(w * 0.56, 360);
+        const ry = Math.max(h * 0.64, 280);
+
+        for (const p of pts) {
+          p.theta += p.omega;
+          const breathe = 1 + Math.sin(t * 0.0009 + p.phase) * 0.045;
+          const tx = cx + Math.cos(p.theta) * rx * p.ring * breathe;
+          const ty = cy + Math.sin(p.theta) * ry * p.ring * breathe;
+
+          p.vx += (tx - p.x) * 0.032;
+          p.vy += (ty - p.y) * 0.032;
+
+          if (mouse.active) {
+            const dx = p.x - mouse.x;
+            const dy = p.y - mouse.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < 165 && dist > 1) {
+              const force = Math.pow((165 - dist) / 165, 1.4) * 4.2;
+              p.vx += (dx / dist) * force;
+              p.vy += (dy / dist) * force;
+            }
+          }
+
+          p.vx *= 0.87;
+          p.vy *= 0.87;
+          p.x += p.vx;
+          p.y += p.vy;
+
+          const rot = Math.atan2(p.y - cy, p.x - cx) + Math.PI * 0.08;
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(rot);
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = spatialColor(Math.max(0, Math.min(1, p.x / (w || 1))));
+          ctx.beginPath();
+          ctx.roundRect(-p.len / 2, -p.thick / 2, p.len, p.thick, p.thick / 2);
+          ctx.fill();
+          ctx.restore();
+        }
+        requestAnimationFrame(render);
+      }
+      requestAnimationFrame(render);
+    })();
+
+    (function initKillSwitchDemo() {
+      const stage = document.getElementById('killStage');
+      const statusTxt = document.getElementById('stageStatusText');
+      const claudeBadge = document.getElementById('claudeBadge');
+      const claudeSub = document.getElementById('claudeSub');
+      const shieldTitle = document.getElementById('shieldTitle');
+      const shieldSub = document.getElementById('shieldSub');
+      const exitName = document.getElementById('exitName');
+      const exitPill = document.getElementById('exitPill');
+      const exitSub = document.getElementById('exitSub');
+      const pmState = document.getElementById('pmState');
+      const pmReact = document.getElementById('pmReact');
+      const pmLeak = document.getElementById('pmLeak');
+      const btnTrip = document.getElementById('btnSimTrip');
+      const btnRec = document.getElementById('btnSimRecover');
+      const flowCanvas = document.getElementById('flowCanvas');
+      const waveCanvas = document.getElementById('waveCanvas');
+      const fctx = flowCanvas.getContext('2d');
+      const wctx = waveCanvas.getContext('2d');
+
+      let tripped = false;
+      let manualHold = false;
+      let shockwave = 0;
+
+      const topPackets = Array.from({ length: 7 }, (_, i) => ({ t: i / 7, speed: 0.0055 + (i % 3) * 0.0008, bounced: 0 }));
+      const botPackets = Array.from({ length: 6 }, (_, i) => ({ t: i / 6, speed: 0.005 + (i % 2) * 0.0008 }));
+
+      function resizeFlow() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const fr = flowCanvas.getBoundingClientRect();
+        flowCanvas.width = Math.max(10, fr.width * dpr);
+        flowCanvas.height = Math.max(10, fr.height * dpr);
+        fctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const wr = waveCanvas.getBoundingClientRect();
+        waveCanvas.width = Math.max(10, wr.width * dpr);
+        waveCanvas.height = Math.max(10, wr.height * dpr);
+        wctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      resizeFlow();
+      window.addEventListener('resize', resizeFlow);
+
+      function setTripped(next) {
+        if (next && !tripped) shockwave = 1;
+        tripped = next;
+        stage.classList.toggle('tripped', tripped);
+        btnTrip.style.boxShadow = tripped ? '0 0 20px rgba(239,68,68,0.35)' : 'none';
+        btnRec.classList.toggle('active-ok', !tripped);
+        if (tripped) {
+          statusTxt.textContent = '已触发熔断 · 仅断应用网（0.12s 拦截 · 0 字节泄露）';
+          claudeBadge.textContent = '已断网保护';
+          claudeBadge.className = 'chip-mini chip-amber';
+          claudeSub.textContent = '仅切断联网 · 窗口未关闭、内容不丢失';
+          shieldTitle.textContent = '⚡ 已切断受保护应用联网';
+          shieldSub.textContent = '微信等免熔断应用照常运行';
+          exitName.textContent = '代理断开 · CN 漂移拦截';
+          exitPill.textContent = '已阻断';
+          exitPill.className = 'chip-mini chip-red';
+          exitSub.textContent = '拒绝放行直至核验恢复';
+          pmState.textContent = '熔断拦截中';
+          pmState.style.color = '#f87171';
+          pmReact.textContent = '120ms';
+          pmLeak.textContent = '0 B';
+        } else {
+          statusTxt.textContent = '守护中 · US 纯净出口 · 42ms · 0 泄露';
+          claudeBadge.textContent = '正常联网';
+          claudeBadge.className = 'chip-mini chip-green';
+          claudeSub.textContent = '防封守护 · 窗口保持运行';
+          shieldTitle.textContent = 'CleanKeeper 守护中';
+          shieldSub.textContent = '实时巡检 · 放行海外隧道';
+          exitName.textContent = 'US 洛杉矶出口';
+          exitPill.textContent = '92分';
+          exitPill.className = 'chip-mini chip-green';
+          exitSub.textContent = 'TUN 虚拟网卡 · 双出口一致';
+          pmState.textContent = '安全在线';
+          pmState.style.color = '#4ade80';
+          pmReact.textContent = '42ms';
+          pmLeak.textContent = '0 B';
+        }
+      }
+
+      btnTrip.addEventListener('click', () => { manualHold = true; setTripped(true); });
+      btnRec.addEventListener('click', () => { manualHold = false; setTripped(false); });
+
+      setInterval(() => {
+        if (manualHold) return;
+        setTripped(!tripped);
+      }, 4800);
+
+      function drawLoop(ts) {
+        const fw = flowCanvas.clientWidth;
+        const fh = flowCanvas.clientHeight;
+        fctx.clearRect(0, 0, fw, fh);
+        const yTop = fh * 0.29;
+        const yBot = fh * 0.74;
+        const midX = fw * 0.5;
+
+        fctx.lineWidth = 2;
+        fctx.strokeStyle = tripped ? 'rgba(239,68,68,0.28)' : 'rgba(52,199,89,0.24)';
+        fctx.beginPath();
+        fctx.moveTo(4, yTop);
+        fctx.lineTo(fw - 4, yTop);
+        fctx.stroke();
+
+        fctx.strokeStyle = 'rgba(52,199,89,0.24)';
+        fctx.beginPath();
+        fctx.moveTo(4, yBot);
+        fctx.lineTo(fw - 4, yBot);
+        fctx.stroke();
+
+        if (shockwave > 0.01) {
+          const rad = (1 - shockwave) * 95 + 18;
+          fctx.beginPath();
+          fctx.arc(midX, yTop, rad, 0, Math.PI * 2);
+          fctx.strokeStyle = 'rgba(239,68,68,' + (shockwave * 0.65).toFixed(2) + ')';
+          fctx.lineWidth = 2.5;
+          fctx.stroke();
+          shockwave *= 0.92;
+        }
+
+        for (const p of topPackets) {
+          if (tripped) {
+            if (p.t < 0.37) {
+              p.t += p.speed;
+              if (p.t >= 0.37) { p.bounced = 1; p.t = 0.02; }
+            } else {
+              p.t = 0.02;
+            }
+            const x = 6 + p.t * (fw - 12);
+            fctx.fillStyle = '#f87171';
+            fctx.shadowColor = '#ef4444';
+            fctx.shadowBlur = 10;
+            fctx.beginPath();
+            fctx.arc(x, yTop, 3.6, 0, Math.PI * 2);
+            fctx.fill();
+            fctx.shadowBlur = 0;
+          } else {
+            p.t = (p.t + p.speed) % 1;
+            const x = 6 + p.t * (fw - 12);
+            const grad = fctx.createLinearGradient(x - 18, yTop, x + 4, yTop);
+            grad.addColorStop(0, 'rgba(52,199,89,0)');
+            grad.addColorStop(1, '#4ade80');
+            fctx.strokeStyle = grad;
+            fctx.lineWidth = 3.2;
+            fctx.beginPath();
+            fctx.moveTo(Math.max(4, x - 20), yTop);
+            fctx.lineTo(x, yTop);
+            fctx.stroke();
+          }
+        }
+
+        for (const p of botPackets) {
+          p.t = (p.t + p.speed) % 1;
+          const x = 6 + p.t * (fw - 12);
+          const grad = fctx.createLinearGradient(x - 18, yBot, x + 4, yBot);
+          grad.addColorStop(0, 'rgba(52,199,89,0)');
+          grad.addColorStop(1, '#4ade80');
+          fctx.strokeStyle = grad;
+          fctx.lineWidth = 3;
+          fctx.beginPath();
+          fctx.moveTo(Math.max(4, x - 18), yBot);
+          fctx.lineTo(x, yBot);
+          fctx.stroke();
+        }
+
+        const ww = waveCanvas.clientWidth;
+        const wh = waveCanvas.clientHeight;
+        wctx.clearRect(0, 0, ww, wh);
+        wctx.beginPath();
+        for (let x = 0; x <= ww; x += 3) {
+          const amp = tripped ? 1.5 : 8;
+          const y = wh / 2 + Math.sin(x * 0.085 - ts * 0.006) * amp * Math.sin((x / ww) * Math.PI);
+          if (x === 0) wctx.moveTo(x, y); else wctx.lineTo(x, y);
+        }
+        wctx.strokeStyle = tripped ? '#ef4444' : '#34c759';
+        wctx.lineWidth = 2;
+        wctx.stroke();
+
+        requestAnimationFrame(drawLoop);
+      }
+      requestAnimationFrame(drawLoop);
+    })();
+
+    (function initCageSweep() {
+      const tiles = Array.from(document.querySelectorAll('#cageGrid .cage-tile'));
+      let idx = 0;
+      setInterval(() => {
+        tiles.forEach((t, i) => t.classList.toggle('pulse-lit', i === idx));
+        idx = (idx + 1) % tiles.length;
+      }, 650);
+    })();
+
+    (function initLockLoop() {
+      const ring = document.getElementById('lockRing');
+      const label = document.getElementById('lockStateLabel');
+      const leftSub = document.getElementById('lockLeftSub');
+      const rightTitle = document.getElementById('lockRightTitle');
+      const rightSub = document.getElementById('lockRightSub');
+      const svg = document.getElementById('lockSvg');
+      const steps = [document.getElementById('ls0'), document.getElementById('ls1'), document.getElementById('ls2')];
+      let step = 0;
+      let pausedUntil = 0;
+
+      function apply(s) {
+        step = s;
+        steps.forEach((el, i) => el.classList.toggle('active', i === s));
+        ring.classList.remove('unlocked', 'scanning');
+        if (s === 0) {
+          label.textContent = '🔒 离线锁封禁中';
+          label.style.color = '#fbbf24';
+          leftSub.textContent = '直接双击尝试冷启动...';
+          rightTitle.textContent = '0 bytes 泄露';
+          rightSub.textContent = '系统防火墙底层拦截';
+          svg.innerHTML = '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>';
+        } else if (s === 1) {
+          ring.classList.add('scanning');
+          label.textContent = '▶ 正在执行安全启动体检...';
+          label.style.color = '#60a5fa';
+          leftSub.textContent = '通过 CleanKeeper 启动';
+          rightTitle.textContent = '核验 IP / DNS / IPv6';
+          rightSub.textContent = '检测通过前禁止联网';
+          svg.innerHTML = '<polygon points="5 3 19 12 5 21 5 3"/>';
+        } else {
+          ring.classList.add('unlocked');
+          label.textContent = '✓ 体检绿灯 · 已安全放行';
+          label.style.color = '#4ade80';
+          leftSub.textContent = '安全拉起并开启守护';
+          rightTitle.textContent = 'US 纯净出口 92分';
+          rightSub.textContent = '退出后自动重新上锁';
+          svg.innerHTML = '<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>';
+        }
+      }
+      steps.forEach((btn, i) => btn.addEventListener('click', () => {
+        pausedUntil = Date.now() + 9000;
+        apply(i);
+      }));
+      setInterval(() => {
+        if (Date.now() < pausedUntil) return;
+        apply((step + 1) % 3);
+      }, 2800);
+    })();
+
+    (function initOrbit() {
+      const pills = Array.from(document.querySelectorAll('#diagPills .diag-pill'));
+      const pingEl = document.getElementById('orbitPing');
+      const nodeEl = document.getElementById('orbitNode');
+      let i = 0;
+      let pausedUntil = 0;
+      function select(idx) {
+        i = idx;
+        pills.forEach((p, k) => p.classList.toggle('lit', k === idx));
+        pingEl.textContent = pills[idx].dataset.ms;
+        nodeEl.textContent = pills[idx].dataset.node;
+      }
+      pills.forEach((p, idx) => p.addEventListener('click', () => {
+        pausedUntil = Date.now() + 8000;
+        select(idx);
+      }));
+      setInterval(() => {
+        if (Date.now() < pausedUntil) return;
+        select((i + 1) % pills.length);
+      }, 2400);
+    })();
+
+    document.querySelectorAll('#topicChips .chip').forEach((chip) => {
+      chip.addEventListener('click', () => {
+        document.querySelectorAll('#topicChips .chip').forEach((c) => c.classList.remove('active'));
+        chip.classList.add('active');
+      });
+    });
+
+    (function initWordmark() {
+      const box = document.getElementById('wordmark');
+      if (!box) return;
+      const text = 'CleanKeeper';
+      const base = [
+        [0, 0], [-0.04, -1.5], [0.02, 1], [-0.05, -2], [0.03, 1.5],
+        [-0.02, -1], [0.04, 1.5], [-0.06, -3], [0.02, 2], [-0.11, -5], [-0.19, 8]
+      ];
+      const spans = [];
+      text.split('').forEach((ch, idx) => {
+        const sp = document.createElement('span');
+        sp.className = 'wm-char';
+        sp.textContent = ch;
+        const [ty, rot] = base[idx] || [0, 0];
+        sp.style.transform = 'translateY(' + ty + 'em) rotate(' + rot + 'deg)';
+        box.appendChild(sp);
+        spans.push({ el: sp, ty, rot });
+      });
+      box.addEventListener('mousemove', (e) => {
+        const rect = box.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        spans.forEach((item) => {
+          const r = item.el.getBoundingClientRect();
+          const cx = r.left - rect.left + r.width / 2;
+          const dist = Math.abs(mx - cx);
+          const lift = Math.max(0, 1 - dist / 220);
+          const ty = item.ty - lift * 0.16;
+          const rot = item.rot + (mx > cx ? -1 : 1) * lift * 7;
+          item.el.style.transform = 'translateY(' + ty.toFixed(3) + 'em) rotate(' + rot.toFixed(1) + 'deg)';
+        });
+      }, { passive: true });
+      box.addEventListener('mouseleave', () => {
+        spans.forEach((item) => {
+          item.el.style.transform = 'translateY(' + item.ty + 'em) rotate(' + item.rot + 'deg)';
+        });
+      });
+    })();
+
+    (function initStars() {
+      const canvas = document.getElementById('starCanvas');
       if (!canvas) return;
       const ctx = canvas.getContext('2d');
       let w = 0, h = 0;
@@ -1201,77 +1688,61 @@
         w = canvas.width = rect.width;
         h = canvas.height = rect.height;
         stars.length = 0;
-        for (let i = 0; i < 110; i++) {
+        for (let i = 0; i < 140; i++) {
           stars.push({
             x: Math.random() * w,
             y: Math.random() * h,
-            r: 0.7 + Math.random() * 1.4,
-            a: 0.15 + Math.random() * 0.55,
+            r: 0.6 + Math.random() * 1.6,
+            a: 0.14 + Math.random() * 0.64,
+            sp: 0.08 + Math.random() * 0.22,
             p: Math.random() * Math.PI * 2,
           });
         }
       }
       resize();
       window.addEventListener('resize', resize);
-      function draw(t) {
+      function loop(t) {
         ctx.clearRect(0, 0, w, h);
         for (const s of stars) {
-          ctx.fillStyle = 'rgba(255,255,255,' + (s.a * (0.65 + 0.35 * Math.sin(t * 0.0015 + s.p))).toFixed(2) + ')';
+          s.y -= s.sp;
+          if (s.y < -4) { s.y = h + 4; s.x = Math.random() * w; }
+          const a = s.a * (0.6 + 0.4 * Math.sin(t * 0.0018 + s.p));
+          ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(2) + ')';
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
           ctx.fill();
         }
-        requestAnimationFrame(draw);
+        requestAnimationFrame(loop);
       }
-      requestAnimationFrame(draw);
+      requestAnimationFrame(loop);
     })();
 
-    /* 3. Dynamic Live Sync with Unified Hub API & GitHub Releases */
-    (async function syncLiveMeta() {
-      const cfg = window.CK_SITE_CONFIG || {};
-      const repo = (cfg.githubRepo || 'WX9988/CleanKeeper').trim();
+    (async function syncLive() {
+      const repo = ((window.CK_SITE_CONFIG && window.CK_SITE_CONFIG.githubRepo) || 'WX9988/CleanKeeper').trim();
       const setLinks = (winUrl, macUrl, tag) => {
-        if (winUrl) {
-          document.getElementById('heroWin').href = winUrl;
-          document.getElementById('bottomWin').href = winUrl;
-        }
-        if (macUrl) {
-          document.getElementById('heroMac').href = macUrl;
-          document.getElementById('bottomMac').href = macUrl;
-        }
-        if (tag) {
-          document.getElementById('announceText').textContent =
-            'CleanKeeper ' + tag + ' 正式开源发布 · Windows 与 macOS 双端免费下载';
-        }
+        if (winUrl) { document.getElementById('heroWin').href = winUrl; document.getElementById('bottomWin').href = winUrl; }
+        if (macUrl) { document.getElementById('heroMac').href = macUrl; document.getElementById('bottomMac').href = macUrl; }
+        if (tag) document.getElementById('announceText').textContent = 'CleanKeeper ' + tag + ' 正式开源发布 · Windows 与 macOS 双端免费下载';
       };
-
       try {
-        const res = await fetch('/api/app-config?app_id=cleankeeper');
-        if (res.ok) {
-          const data = await res.json();
-          const c = data.config || {};
+        const r = await fetch('/api/app-config?app_id=cleankeeper');
+        if (r.ok) {
+          const d = await r.json();
+          const c = d.config || {};
           if (c.community_title) document.getElementById('commTitle').textContent = c.community_title;
-          if (c.community_slogan) {
-            document.getElementById('commSlogan').textContent =
-              c.community_slogan + '。在这里分享 Claude / Cursor 实战经验、防封配置心得与更多开源 AI 工具。';
-          }
+          if (c.community_slogan) document.getElementById('commSlogan').textContent = c.community_slogan;
           if (c.community_qr_url) document.getElementById('commQrImg').src = c.community_qr_url;
           setLinks(c.win_download_url, c.mac_download_url, c.latest_version ? 'v' + c.latest_version.replace(/^v/i, '') : '');
         }
       } catch (_) {}
-
       try {
-        const relRes = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
-        if (relRes.ok) {
-          const rel = await relRes.json();
+        const rr = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
+        if (rr.ok) {
+          const rel = await rr.json();
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
-          const winAsset = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
-          const macAsset = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
-          setLinks(
-            winAsset?.browser_download_url || rel.html_url,
-            macAsset?.browser_download_url || rel.html_url,
-            rel.tag_name
-          );
+          const win = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
+          const mac = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
+          setLinks(win?.browser_download_url || rel.html_url, mac?.browser_download_url || rel.html_url, rel.tag_name);
           if (rel.html_url) document.getElementById('announceLink').href = rel.html_url;
         }
       } catch (_) {}
