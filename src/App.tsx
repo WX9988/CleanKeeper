@@ -1,0 +1,732 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Home,
+  Globe,
+  Sparkles,
+  Award,
+  Wifi,
+  ShieldAlert,
+  Radar,
+  Cloud,
+  Gauge,
+  Server,
+  FileSearch,
+  CreditCard,
+  Settings,
+  Users,
+  BookOpen,
+  X,
+  AlertTriangle,
+  RotateCcw,
+  RefreshCw,
+  Play,
+  Pause,
+  ArrowRight,
+  Minimize2,
+} from 'lucide-react';
+import {
+  CleanKeeperConfig,
+  DiscoveredApp,
+  GuardStateSnapshot,
+  RemoteAppConfig,
+  ThemeMode,
+  UserSession,
+} from './types';
+import { CleanKeeperLogo } from './components/BrandLogo';
+import { AVATAR_OPTIONS, normalizeAvatarId, UserAvatar } from './components/Avatars';
+import { CommunityQrCode } from './components/Primitives';
+import { HoverTip } from './components/Tooltip';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import NetCoffeeEmbed, { ArticlePopupPayload } from './components/NetCoffeeEmbed';
+import WelcomeModal from './components/WelcomeModal';
+import AuthPage from './pages/AuthPage';
+import OverviewPage from './pages/OverviewPage';
+import SettingsPage from './pages/SettingsPage';
+
+type TabKey =
+  | 'overview'
+  | 'nc-ip'
+  | 'nc-claude'
+  | 'nc-score'
+  | 'nc-link'
+  | 'nc-dns'
+  | 'nc-webrtc'
+  | 'nc-cloudflare'
+  | 'nc-ping'
+  | 'nc-status'
+  | 'nc-whois'
+  | 'nc-card'
+  | 'settings';
+
+interface NetCoffeeToolSpec {
+  key: TabKey;
+  label: string;
+  tip: string;
+  url: string;
+  icon: React.ComponentType<{ className?: string }>;
+}
+
+const NET_COFFEE_TOOLS: NetCoffeeToolSpec[] = [
+  { key: 'nc-ip', label: 'IP 查询与分流', tip: '查看当前出口 IP 及 35+ 网站实时分流测试', url: 'https://ip.net.coffee/', icon: Globe },
+  { key: 'nc-claude', label: 'Claude AI 检测', tip: '检测 Claude 出口 IP 纯净度、风控评分与设备指纹', url: 'https://ip.net.coffee/claude/', icon: Sparkles },
+  { key: 'nc-score', label: 'IP 评分查询', tip: '深度 IP 评分、BGP 拓扑、12 项 DNSBL 黑名单与地图', url: 'https://ip.net.coffee/ip/', icon: Award },
+  { key: 'nc-link', label: '网络连通测试', tip: '中 / 日 / 美 / 全球 60 站点实时连通与延迟测试', url: 'https://ip.net.coffee/link/', icon: Wifi },
+  { key: 'nc-dns', label: 'DNS 泄露', tip: '自建权威 DNS 快速与深度泄露检测', url: 'https://ip.net.coffee/dns/', icon: ShieldAlert },
+  { key: 'nc-webrtc', label: 'WebRTC 泄露', tip: 'STUN 多节点 UDP 泄露与分流校验', url: 'https://ip.net.coffee/webrtc/', icon: Radar },
+  { key: 'nc-cloudflare', label: 'Cloudflare 节点', tip: '边缘节点、Turnstile 无感校验、多等级延迟与测速', url: 'https://ip.net.coffee/cloudflare/', icon: Cloud },
+  { key: 'nc-ping', label: '全球 Ping', tip: '全球 20 个远程节点实测目标 IP 延迟', url: 'https://ip.net.coffee/ping/', icon: Gauge },
+  { key: 'nc-status', label: '服务状态', tip: '全球 31 个 AI / 云服务 / 开发平台官方故障监控', url: 'https://ip.net.coffee/status/', icon: Server },
+  { key: 'nc-whois', label: 'WHOIS 查询', tip: '域名、IP 与 ASN 的 RDAP / WHOIS 双通道查询', url: 'https://ip.net.coffee/whois/', icon: FileSearch },
+  { key: 'nc-card', label: 'IP 信息卡片', tip: '22 种风格 + 60+ 贴图动态 SVG IP 卡片生成器', url: 'https://card.net.coffee/ip/', icon: CreditCard },
+];
+
+export default function App() {
+  const [sessionLoaded, setSessionLoaded] = useState(false);
+  const [session, setSession] = useState<UserSession | null>(null);
+  const [config, setConfig] = useState<CleanKeeperConfig | null>(null);
+  const [state, setState] = useState<GuardStateSnapshot | null>(null);
+  const [tab, setTab] = useState<TabKey>('overview');
+  const [checking, setChecking] = useState(false);
+  const [toggling, setToggling] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+  const [embedRefreshToken, setEmbedRefreshToken] = useState(0);
+
+  const [discoveredApps, setDiscoveredApps] = useState<DiscoveredApp[]>([]);
+  const [scanningApps, setScanningApps] = useState(false);
+  const [showCommunityModal, setShowCommunityModal] = useState(false);
+  const [welcomeModalView, setWelcomeModalView] = useState<'intro' | 'guide' | null>(null);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  const [unlockBlockedReason, setUnlockBlockedReason] = useState<string | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editAvatar, setEditAvatar] = useState('aurora');
+  const [articleModal, setArticleModal] = useState<ArticlePopupPayload | null>(null);
+  const [remoteConfig, setRemoteConfig] = useState<RemoteAppConfig | null>(null);
+
+  useEffect(() => {
+    let unsubState: (() => void) | undefined;
+    let unsubConfig: (() => void) | undefined;
+    (async () => {
+      const [sess, cfg, snap] = await Promise.all([
+        window.cleanKeeper.getSession(),
+        window.cleanKeeper.getConfig(),
+        window.cleanKeeper.getState(),
+      ]);
+      setSession(sess);
+      setConfig(cfg);
+      setState(snap);
+      if (sess) {
+        setWelcomeModalView('intro');
+      }
+      setSessionLoaded(true);
+      unsubState = window.cleanKeeper.onStateChange((next) => setState(next));
+      unsubConfig = window.cleanKeeper.onConfigChange((next) => setConfig(next));
+      void window.cleanKeeper.getRemoteAppConfig().then((rc) => {
+        if (rc) setRemoteConfig(rc);
+      });
+    })();
+    return () => {
+      if (unsubState) unsubState();
+      if (unsubConfig) unsubConfig();
+    };
+  }, []);
+
+  useEffect(() => {
+    const mode: ThemeMode = config?.policy.theme || 'system';
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const apply = () => {
+      const dark = mode === 'dark' || (mode === 'system' && media.matches);
+      setIsDark(dark);
+      document.documentElement.classList.toggle('dark', dark);
+    };
+    apply();
+    media.addEventListener('change', apply);
+    return () => media.removeEventListener('change', apply);
+  }, [config?.policy.theme]);
+
+  const handleScanLocalApps = async () => {
+    setScanningApps(true);
+    try {
+      const list = await window.cleanKeeper.scanLocalApps();
+      setDiscoveredApps(list);
+    } finally {
+      setScanningApps(false);
+    }
+  };
+
+  if (!sessionLoaded || !config || !state) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-white text-sm text-neutral-400 dark:bg-[#1c1c1e]">
+        CleanKeeper
+      </div>
+    );
+  }
+
+  if (!session) {
+    return (
+      <AuthPage
+        onAuthenticated={(next) => {
+          setSession(next);
+          setWelcomeModalView('intro');
+        }}
+      />
+    );
+  }
+
+  const updateConfig = async (next: CleanKeeperConfig) => {
+    setConfig(next);
+    await window.cleanKeeper.saveConfig(next);
+  };
+
+  const handleInspect = async () => {
+    setChecking(true);
+    try {
+      await window.cleanKeeper.inspectNow();
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const handleToggleGuard = async () => {
+    setToggling(true);
+    try {
+      if (state.status === 'watching') {
+        await window.cleanKeeper.stopWatching();
+      } else {
+        await window.cleanKeeper.startWatching();
+      }
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const handleResetTrip = async (force = false) => {
+    setUnlocking(true);
+    try {
+      const res = await window.cleanKeeper.resetTrip(force);
+      if (res.ok) {
+        setUnlockBlockedReason(null);
+      } else {
+        setUnlockBlockedReason(res.reason || '当前网络尚未恢复安全或仍在波动');
+      }
+    } finally {
+      setUnlocking(false);
+    }
+  };
+
+  const handleLockCurrentIp = async () => {
+    if (!state.lastReport?.defaultIp) return;
+    await updateConfig({
+      ...config,
+      policy: { ...config.policy, lockedIp: state.lastReport.defaultIp },
+    });
+  };
+
+  const handleLogout = async () => {
+    setShowProfileModal(false);
+    await window.cleanKeeper.logout();
+    setSession(null);
+  };
+
+  const openProfileEditor = () => {
+    setEditName(session.displayName);
+    setEditAvatar(normalizeAvatarId(session.avatarId));
+    setShowProfileModal(true);
+  };
+
+  const handleSaveProfile = async () => {
+    const updated = await window.cleanKeeper.updateProfile(editName, editAvatar);
+    if (updated) setSession(updated);
+    setShowProfileModal(false);
+  };
+
+  const activeNetCoffeeTool = NET_COFFEE_TOOLS.find((t) => t.key === tab) || null;
+
+  const headerTitle =
+    tab === 'overview'
+      ? '总览'
+      : tab === 'settings'
+      ? '软件设置'
+      : activeNetCoffeeTool?.label || 'CleanKeeper';
+
+  const isWatching = state.status === 'watching';
+  const isTripped = state.status === 'tripped';
+
+  return (
+    <div className="flex h-screen bg-white text-neutral-900 dark:bg-[#1C1C1E] dark:text-neutral-100">
+      <aside className="flex w-[212px] shrink-0 flex-col justify-between border-r border-[#E8E8ED] bg-[#F5F5F7] px-3 py-4 dark:border-[#2C2C2E] dark:bg-[#161618]">
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="mb-5 flex shrink-0 items-center gap-2.5 px-2.5">
+            <CleanKeeperLogo size={28} />
+            <span className="text-[15px] font-semibold tracking-tight text-neutral-900 dark:text-white">
+              CleanKeeper
+            </span>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto pr-0.5">
+            <div>
+              <div className="mb-1 px-2.5 text-[11px] font-medium text-neutral-400">核心守护</div>
+              <nav className="space-y-0.5">
+                <button
+                  onClick={() => setTab('overview')}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors ${
+                    tab === 'overview'
+                      ? 'bg-neutral-900/[0.08] text-neutral-900 dark:bg-white/[0.11] dark:text-white'
+                      : 'text-neutral-600 hover:bg-neutral-900/[0.04] dark:text-neutral-400 dark:hover:bg-white/[0.05]'
+                  }`}
+                >
+                  <Home className="h-4 w-4 shrink-0" />
+                  <span>总览</span>
+                </button>
+              </nav>
+            </div>
+
+            <div>
+              <div className="mb-1 px-2.5 text-[11px] font-medium text-neutral-400">网络诊断</div>
+              <nav className="space-y-0.5">
+                {NET_COFFEE_TOOLS.map((item) => {
+                  const Icon = item.icon;
+                  const active = tab === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      title={item.tip}
+                      onClick={() => setTab(item.key)}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+                        active
+                          ? 'bg-neutral-900/[0.08] text-neutral-900 dark:bg-white/[0.11] dark:text-white'
+                          : 'text-neutral-600 hover:bg-neutral-900/[0.04] dark:text-neutral-400 dark:hover:bg-white/[0.05]'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </nav>
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-2 shrink-0 space-y-1 border-t border-[#E8E8ED] pt-3 dark:border-[#2C2C2E]">
+          <button
+            onClick={() => setWelcomeModalView('guide')}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-900/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
+          >
+            <BookOpen className="h-4 w-4 text-[#34C759]" />
+            <span>使用教程</span>
+          </button>
+
+          <button
+            onClick={() => setShowCommunityModal(true)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-900/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
+          >
+            <Users className="h-4 w-4 text-[#4285F4]" />
+            <span>AI 交流社群</span>
+          </button>
+
+          <button
+            onClick={() => setTab('settings')}
+            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+              tab === 'settings'
+                ? 'bg-neutral-900/[0.08] text-neutral-900 dark:bg-white/[0.11] dark:text-white'
+                : 'text-neutral-700 hover:bg-neutral-900/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.06]'
+            }`}
+          >
+            <Settings className="h-4 w-4" />
+            <span>软件设置</span>
+          </button>
+        </div>
+      </aside>
+
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <header className="flex h-14 shrink-0 items-center justify-between border-b border-[#ECECF0] bg-white px-7 dark:border-[#2C2C2E] dark:bg-[#1C1C1E]">
+          <h1 className="text-[17px] font-semibold tracking-tight text-neutral-900 dark:text-white">
+            {headerTitle}
+          </h1>
+
+          <div className="flex items-center gap-2.5">
+            {activeNetCoffeeTool && (
+              <HoverTip text="重新加载当前诊断页面">
+                <button
+                  onClick={() => setEmbedRefreshToken((v) => v + 1)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E2E7] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#242426] dark:text-neutral-200"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  刷新
+                </button>
+              </HoverTip>
+            )}
+
+            <HoverTip
+              text={
+                isWatching
+                  ? '守护运行中 · 再次点击可暂停守护'
+                  : '点击启动实时守护（启动前自动执行网络体检）'
+              }
+            >
+              <button
+                disabled={toggling}
+                onClick={() => void handleToggleGuard()}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+                  isWatching
+                    ? 'border border-[#34C759]/35 bg-[#34C759]/12 text-[#1f8b3c] hover:bg-[#34C759]/20 dark:text-[#30D158]'
+                    : 'bg-[#34C759] text-white hover:bg-[#2fb851] dark:bg-[#30D158]'
+                }`}
+              >
+                {isWatching ? (
+                  <>
+                    <Pause className="h-3.5 w-3.5 fill-current" />
+                    <span>守护中 · 暂停</span>
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    <span>启动守护</span>
+                  </>
+                )}
+              </button>
+            </HoverTip>
+
+            {isWatching && (
+              <HoverTip text="隐藏主窗口与任务栏，在后台静默守护（点击或右键系统托盘可查看状态、改设置或唤回）">
+                <button
+                  onClick={() => void window.cleanKeeper.hideToBackground()}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#E2E2E7] bg-white px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900 dark:border-[#3A3A3C] dark:bg-[#242426] dark:text-neutral-300 dark:hover:text-white"
+                >
+                  <Minimize2 className="h-3.5 w-3.5" />
+                  <span>静默</span>
+                </button>
+              </HoverTip>
+            )}
+
+            {isTripped ? (
+              <HoverTip
+                text="解除前自动核验出口网络正常且网卡无变动；若需跳过检查可在提示窗中选择强制解除"
+                align="right"
+              >
+                <button
+                  disabled={unlocking}
+                  onClick={() => void handleResetTrip(false)}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#007AFF] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#0066d6] disabled:opacity-60 dark:bg-[#0A84FF]"
+                >
+                  <RotateCcw className={`h-3.5 w-3.5 ${unlocking ? 'animate-spin' : ''}`} />
+                  {unlocking ? '核验网络中...' : '解除熔断'}
+                </button>
+              </HoverTip>
+            ) : (
+              <HoverTip
+                text={`当前熔断方式：${
+                  config.policy.tripAction === 'kill_process'
+                    ? '强杀进程树（可在「软件设置」切为推荐的「仅断应用网」不关软件）'
+                    : config.policy.tripAction === 'disable_network'
+                    ? '整机断网（不关闭软件窗口）'
+                    : '仅断应用网 · 推荐（仅从应用层断网，不关闭软件窗口）'
+                }；免熔断白名单绝不受影响`}
+                align="right"
+              >
+                <button
+                  onClick={() => void window.cleanKeeper.emergencyKill()}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#FF3B30]/35 bg-white px-3.5 py-1.5 text-xs font-medium text-[#FF3B30] transition-colors hover:bg-[#FF3B30]/8 dark:border-[#FF453A]/40 dark:bg-transparent dark:text-[#FF453A]"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  紧急熔断
+                </button>
+              </HoverTip>
+            )}
+          </div>
+        </header>
+
+        {isTripped && state.lastTripReason && (
+          <div className="flex items-center justify-between border-b border-[#FF3B30]/25 bg-[#FF3B30]/10 px-7 py-2.5 text-xs font-medium text-[#d72b22] dark:text-[#FF6961]">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>{state.lastTripReason}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                disabled={unlocking}
+                onClick={() => void handleResetTrip(false)}
+                className="rounded-lg bg-[#FF3B30] px-3 py-1 text-xs font-medium text-white hover:bg-[#e03228] disabled:opacity-60"
+              >
+                {unlocking ? '核验中...' : '检测并解除'}
+              </button>
+              <button
+                disabled={unlocking}
+                onClick={() => void handleResetTrip(true)}
+                className="rounded-lg border border-[#FF3B30]/40 bg-white/80 px-2.5 py-1 text-xs font-medium text-[#d72b22] hover:bg-white dark:bg-[#242426] dark:text-[#FF6961]"
+              >
+                强制解除
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeNetCoffeeTool ? (
+          <main className="flex flex-1 overflow-hidden">
+            <ErrorBoundary key={activeNetCoffeeTool.key}>
+              <NetCoffeeEmbed
+                url={activeNetCoffeeTool.url}
+                isDark={isDark}
+                refreshToken={embedRefreshToken}
+                onOpenArticle={(payload) => setArticleModal(payload)}
+              />
+            </ErrorBoundary>
+          </main>
+        ) : (
+          <main className="flex-1 overflow-y-auto bg-[#F6F7F9] px-7 py-6 dark:bg-[#1C1C1E]">
+            <ErrorBoundary key={tab}>
+              {tab === 'overview' && (
+                <OverviewPage
+                  config={config}
+                  state={state}
+                  checking={checking}
+                  hideIp={false}
+                  discoveredApps={discoveredApps}
+                  scanningApps={scanningApps}
+                  onInspect={() => void handleInspect()}
+                  onLockCurrentIp={() => void handleLockCurrentIp()}
+                  onScanApps={handleScanLocalApps}
+                  onUpdateConfig={updateConfig}
+                  onOpenSettings={() => setTab('settings')}
+                  onRefreshProcs={async () => {
+                    await window.cleanKeeper.refreshProcesses();
+                  }}
+                />
+              )}
+
+              {tab === 'settings' && (
+                <SettingsPage
+                  config={config}
+                  session={session}
+                  onUpdateConfig={updateConfig}
+                  onOpenProfileEditor={openProfileEditor}
+                  onLogout={() => void handleLogout()}
+                />
+              )}
+            </ErrorBoundary>
+          </main>
+        )}
+      </div>
+
+      {articleModal && (
+        <div
+          onClick={() => setArticleModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[80vh] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="flex items-center justify-between border-b border-[#ECECF0] px-6 py-4 dark:border-[#2C2C2E]">
+              <h3 className="pr-4 text-[15px] font-semibold text-neutral-900 dark:text-white">
+                {articleModal.title}
+              </h3>
+              <button
+                onClick={() => setArticleModal(null)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5 text-[13px] leading-relaxed text-neutral-600 dark:text-neutral-300">
+              {articleModal.paragraphs.map((p, idx) => (
+                <p key={idx}>{p}</p>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-between gap-4 border-t border-[#ECECF0] bg-[#FBFBFD] px-6 py-3.5 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-neutral-800 dark:text-neutral-100">
+                  高质量 AI 资源交流社群
+                </div>
+                <div className="mt-0.5 text-[11px] leading-snug text-neutral-500 dark:text-neutral-400">
+                  一起迈向无限可能的 AI 时代
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  setArticleModal(null);
+                  setShowCommunityModal(true);
+                }}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#4285F4] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#3374e0]"
+              >
+                <span>加入社群</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showProfileModal && (
+        <div
+          onClick={() => setShowProfileModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[340px] rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">
+                选择头像与昵称
+              </h3>
+              <button
+                onClick={() => setShowProfileModal(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 grid grid-cols-4 gap-3">
+              {AVATAR_OPTIONS.map((av) => (
+                <button
+                  key={av.id}
+                  type="button"
+                  onClick={() => setEditAvatar(av.id)}
+                  className={`flex flex-col items-center gap-1 rounded-xl p-2 transition-colors ${
+                    editAvatar === av.id
+                      ? 'bg-[#4285F4]/10 ring-2 ring-[#4285F4]'
+                      : 'hover:bg-neutral-100 dark:hover:bg-neutral-800'
+                  }`}
+                >
+                  <UserAvatar avatarId={av.id} size={36} />
+                  <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                    {av.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            <input
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="输入昵称"
+              className="mb-4 w-full rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3 py-2 text-sm text-neutral-900 focus:border-[#34C759] focus:outline-none dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-white"
+            />
+
+            <div className="flex gap-2">
+              <button
+                onClick={() => void handleSaveProfile()}
+                className="flex-1 rounded-xl bg-[#34C759] py-2 text-xs font-medium text-white hover:bg-[#2fb851]"
+              >
+                保存
+              </button>
+              <button
+                onClick={() => void handleLogout()}
+                className="rounded-xl border border-[#E2E2E7] px-3.5 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:text-neutral-300"
+              >
+                切换账号
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showCommunityModal && (
+        <div
+          onClick={() => setShowCommunityModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[340px] rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-neutral-900 dark:text-white">
+                  {remoteConfig?.communityTitle || '高质量 AI 资源交流社群'}
+                </h3>
+                <p className="mt-1 text-xs text-neutral-500 dark:text-neutral-400">
+                  {remoteConfig?.communitySlogan || '一起迈向无限可能的 AI 时代'}
+                </p>
+              </div>
+              <button
+                onClick={() => setShowCommunityModal(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-col items-center gap-3">
+              <CommunityQrCode size={220} srcUrl={remoteConfig?.communityQrUrl || undefined} />
+              <span className="text-[11px] text-neutral-400">
+                微信扫码添加好友，备注 CleanKeeper 即可交流入群
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {unlockBlockedReason && (
+        <div
+          onClick={() => setUnlockBlockedReason(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[430px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF3B30]/12 text-[#FF3B30]">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    网络核验未通过，暂未解除
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    为防止账号暴露直连，需网络恢复正常且稳定后解除
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setUnlockBlockedReason(null)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-5 rounded-xl bg-[#FF3B30]/8 px-3.5 py-3 text-xs leading-relaxed text-[#c92a22] dark:text-[#FF6961]">
+              {unlockBlockedReason}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={unlocking}
+                onClick={() => void handleResetTrip(true)}
+                className="rounded-xl border border-[#FF3B30]/35 bg-white px-3.5 py-2 text-xs font-medium text-[#d72b22] transition-colors hover:bg-[#FF3B30]/8 dark:border-[#FF453A]/40 dark:bg-[#1C1C1E] dark:text-[#FF6961]"
+              >
+                仍要强制解除
+              </button>
+              <button
+                type="button"
+                disabled={unlocking}
+                onClick={() => void handleResetTrip(false)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#34C759] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${unlocking ? 'animate-spin' : ''}`} />
+                <span>{unlocking ? '检测中...' : '重新检测并解除'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {welcomeModalView && (
+        <WelcomeModal
+          key={welcomeModalView}
+          initialView={welcomeModalView}
+          remoteConfig={remoteConfig}
+          onClose={() => setWelcomeModalView(null)}
+        />
+      )}
+    </div>
+  );
+}

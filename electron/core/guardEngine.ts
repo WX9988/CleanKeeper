@@ -1,0 +1,664 @@
+import fs from 'fs';
+import os from 'os';
+import { spawn } from 'child_process';
+import { EventEmitter } from 'events';
+import {
+  CleanKeeperConfig,
+  GuardEvent,
+  GuardStateSnapshot,
+  GuardStatus,
+  IpInspectionReport,
+  LatencySample,
+  LaunchLockActionResult,
+  ProcessMatch,
+  ResetTripResult,
+  SafeLaunchResult,
+} from '../types';
+import { checkProxyPortAlive, runIpInspection } from './ipInspector';
+import { findProtectedProcesses, terminateProcessMatches } from '../platform/processManager';
+import { FirewallManager } from '../platform/firewallManager';
+
+function computeInterfaceFingerprint(): string {
+  const ifaces = os.networkInterfaces();
+  const entries: string[] = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    for (const item of list) {
+      if (item.internal) continue;
+      if (item.family === 'IPv4') {
+        entries.push(`${name}:${item.address}/${item.netmask}`);
+      }
+    }
+  }
+  entries.sort();
+  return entries.join('|');
+}
+
+export class GuardEngine extends EventEmitter {
+  private status: GuardStatus = 'idle';
+  private startedAt: string | null = null;
+  private lastReport: IpInspectionReport | null = null;
+  private activeProcesses: ProcessMatch[] = [];
+  private lastTripReason: string | null = null;
+  private events: GuardEvent[] = [];
+  private latencyHistory: LatencySample[] = [];
+  private firewall = new FirewallManager();
+
+  private ipTimer: NodeJS.Timeout | null = null;
+  private fastWatchTimer: NodeJS.Timeout | null = null;
+  private procTimer: NodeJS.Timeout | null = null;
+  private idleLockTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private notifiedLockedPids = new Set<string>();
+  private baselineIfaceFingerprint = '';
+  private inspectionInFlight = false;
+  private heartbeatInFlight = false;
+
+  constructor(private getConfig: () => CleanKeeperConfig) {
+    super();
+    this.startLatencyHeartbeat();
+    this.startIdleLockWatcher();
+  }
+
+  private startIdleLockWatcher() {
+    if (this.idleLockTimer) return;
+    this.idleLockTimer = setInterval(() => {
+      void this.checkIdleLockedProcesses();
+    }, 3000);
+  }
+
+  private async checkIdleLockedProcesses() {
+    if (this.status === 'watching') {
+      if (this.notifiedLockedPids.size > 0) this.notifiedLockedPids.clear();
+      return;
+    }
+    const cfg = this.getConfig();
+    const lockedApps = cfg.apps.filter(
+      (a) => a.region !== 'domestic' && Boolean(a.launchLocked)
+    );
+    if (lockedApps.length === 0) return;
+
+    const matches = await findProtectedProcesses(
+      lockedApps.map((a) => ({ ...a, enabled: true }))
+    );
+    if (matches.length === 0) {
+      this.notifiedLockedPids.clear();
+      return;
+    }
+
+    const fresh = matches.filter((m) => !this.notifiedLockedPids.has(`${m.appId}:${m.pid}`));
+    if (fresh.length === 0) return;
+    for (const m of fresh) {
+      this.notifiedLockedPids.add(`${m.appId}:${m.pid}`);
+    }
+
+    const appNames = Array.from(new Set(fresh.map((m) => m.appName))).join('、');
+    if (process.platform === 'darwin') {
+      await terminateProcessMatches(fresh);
+      const msg = `已拦截 ${appNames} 冷启动（当前未开启守护），请先通过 CleanKeeper 体检后安全启动`;
+      this.pushEvent('warn', msg);
+      this.emit('launch-blocked', msg);
+    } else {
+      const msg = `${appNames} 已处于离线断网锁保护中（已阻断直连），请通过 CleanKeeper 体检或安全启动放行`;
+      this.pushEvent('warn', msg);
+      this.emit('launch-blocked', msg);
+    }
+  }
+
+  private startLatencyHeartbeat() {
+    if (this.heartbeatTimer) return;
+    void this.sampleLatencyOnce();
+    this.heartbeatTimer = setInterval(() => {
+      void this.sampleLatencyOnce();
+    }, 2500);
+  }
+
+  private async sampleLatencyOnce() {
+    if (this.heartbeatInFlight) return;
+    this.heartbeatInFlight = true;
+    const start = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    let ms: number | null = null;
+    try {
+      await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
+        method: 'HEAD',
+        signal: controller.signal,
+        headers: { 'User-Agent': 'CleanKeeper/1.1.0' },
+      });
+      ms = Date.now() - start;
+    } catch {
+      ms = null;
+    } finally {
+      clearTimeout(timer);
+      this.heartbeatInFlight = false;
+    }
+
+    const sample: LatencySample = {
+      timestamp: new Date().toLocaleTimeString(),
+      ms,
+    };
+    this.latencyHistory = [...this.latencyHistory.slice(-29), sample];
+    this.emit('state', this.getSnapshot());
+  }
+
+  private pushEvent(level: GuardEvent['level'], message: string) {
+    const ev: GuardEvent = {
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      timestamp: new Date().toLocaleTimeString(),
+      level,
+      message,
+    };
+    this.events = [ev, ...this.events].slice(0, 80);
+    this.emit('state', this.getSnapshot());
+  }
+
+  getSnapshot(): GuardStateSnapshot {
+    return {
+      status: this.status,
+      startedAt: this.startedAt,
+      platform: process.platform,
+      firewallActive: this.firewall.isActive(),
+      sealedLaunchLockIds: this.firewall.getSealedLaunchLockIds(),
+      lastReport: this.lastReport,
+      activeProcesses: this.activeProcesses,
+      lastTripReason: this.lastTripReason,
+      events: this.events,
+      latencyHistory: this.latencyHistory,
+    };
+  }
+
+  async inspectNow(forceRefresh = false): Promise<IpInspectionReport> {
+    if (this.inspectionInFlight && this.lastReport) {
+      return this.lastReport;
+    }
+    this.inspectionInFlight = true;
+    try {
+      const cfg = this.getConfig();
+      const report = await runIpInspection(cfg.policy, forceRefresh);
+      this.lastReport = report;
+      this.pushEvent(
+        report.verdict === 'clean' ? 'success' : report.verdict === 'caution' ? 'warn' : 'danger',
+        report.defaultIp
+          ? `体检完成：${report.defaultIp} (${report.countryCode || '??'}) · 评分 ${report.purityScore}`
+          : '体检异常：无法获取公网出口 IP'
+      );
+
+      if (this.status === 'watching') {
+        await this.evaluateReport(report);
+      }
+
+      this.emit('state', this.getSnapshot());
+      return report;
+    } finally {
+      this.inspectionInFlight = false;
+    }
+  }
+
+  async refreshProcesses(): Promise<ProcessMatch[]> {
+    const cfg = this.getConfig();
+    this.activeProcesses = await findProtectedProcesses(cfg.apps);
+    this.emit('state', this.getSnapshot());
+    return this.activeProcesses;
+  }
+
+  async startWatching(): Promise<GuardStateSnapshot> {
+    const cfg = this.getConfig();
+    this.stopTimers();
+    this.lastTripReason = null;
+
+    this.pushEvent('info', '正在执行启动前网络体检...');
+    const report = await runIpInspection(cfg.policy, false);
+    this.lastReport = report;
+
+    const violation = this.findPolicyViolation(report);
+    if (violation) {
+      this.status = 'tripped';
+      this.startedAt = null;
+      this.lastTripReason = `启动前体检未通过：${violation}`;
+      this.pushEvent('danger', this.lastTripReason);
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      await this.executeKillSwitch(this.lastTripReason);
+      this.emit('state', this.getSnapshot());
+      return this.getSnapshot();
+    }
+
+    await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
+
+    if (cfg.policy.mode === 'strict') {
+      const fwRes = await this.firewall.enableHardLock(cfg.apps);
+      this.pushEvent(fwRes.ok ? 'success' : 'warn', fwRes.message);
+    }
+
+    this.baselineIfaceFingerprint = computeInterfaceFingerprint();
+    this.status = 'watching';
+    this.startedAt = new Date().toISOString();
+    this.pushEvent(
+      'success',
+      `守护已启动 · 出口 ${report.defaultIp} (${report.countryCode || '??'})`
+    );
+
+    this.fastWatchTimer = setInterval(() => {
+      void this.runFastCheck();
+    }, 1500);
+
+    void this.refreshProcesses();
+    this.procTimer = setInterval(() => {
+      void this.refreshProcesses();
+    }, 3000);
+
+    const intervalMs = Math.max(5, cfg.policy.checkIntervalSec) * 1000;
+    this.ipTimer = setInterval(() => {
+      void this.inspectNow(false);
+    }, intervalMs);
+
+    this.emit('state', this.getSnapshot());
+    return this.getSnapshot();
+  }
+
+  async stopWatching(): Promise<GuardStateSnapshot> {
+    this.stopTimers();
+    if (this.firewall.isActive()) {
+      const res = await this.firewall.disableHardLock();
+      this.pushEvent('info', res.message);
+    }
+    this.status = 'idle';
+    this.startedAt = null;
+    this.lastTripReason = null;
+    await this.firewall.sealAllLaunchLocks(this.getConfig().apps);
+    this.pushEvent('info', '网络守护已停止');
+    this.emit('state', this.getSnapshot());
+    return this.getSnapshot();
+  }
+
+  async syncLaunchLocks(cleanOrphanSessionRules = false): Promise<void> {
+    const cfg = this.getConfig();
+    if (cleanOrphanSessionRules && this.status === 'idle') {
+      this.firewall.cleanupOrphanedSessionRules();
+    }
+    if (this.status === 'watching') {
+      await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
+    } else {
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+    }
+    this.emit('state', this.getSnapshot());
+  }
+
+  async toggleAppLaunchLock(
+    appId: string,
+    locked: boolean,
+    saveConfigFn: (next: CleanKeeperConfig) => CleanKeeperConfig,
+    executablePath?: string
+  ): Promise<LaunchLockActionResult> {
+    const cfg = this.getConfig();
+    const target = cfg.apps.find((a) => a.id === appId);
+    if (!target) {
+      return {
+        ok: false,
+        locked: false,
+        message: '未找到该应用',
+        config: cfg,
+        snapshot: this.getSnapshot(),
+      };
+    }
+    if (target.region === 'domestic') {
+      return {
+        ok: false,
+        locked: false,
+        message: '免熔断应用不可加锁',
+        config: cfg,
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    const resolvedPath = (executablePath || target.executablePath || '').trim();
+    if (locked && !resolvedPath) {
+      return {
+        ok: false,
+        locked: false,
+        message: '请先选择该应用的程序路径 (.exe) 再开启离线断网锁',
+        config: cfg,
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    let actionMsg = '';
+    if (locked) {
+      if (this.status === 'watching') {
+        if (process.platform === 'win32') {
+          const isAdmin = await this.firewall.isWindowsAdmin();
+          if (!isAdmin) {
+            return {
+              ok: false,
+              locked: false,
+              message: '开启系统级离线断网锁需要以管理员身份运行 CleanKeeper',
+              config: cfg,
+              snapshot: this.getSnapshot(),
+            };
+          }
+        }
+        actionMsg = `已为 ${target.name} 开启离线断网锁（当前守护中已放行，退出或暂停守护后自动上锁）`;
+      } else {
+        const res = await this.firewall.sealLaunchLockForApp({
+          ...target,
+          executablePath: resolvedPath,
+        });
+        if (!res.ok) {
+          return {
+            ok: false,
+            locked: false,
+            message: res.message,
+            config: cfg,
+            snapshot: this.getSnapshot(),
+          };
+        }
+        actionMsg = res.message;
+      }
+    } else {
+      await this.firewall.unsealLaunchLockForApp(target.id);
+      actionMsg = `已解除 ${target.name} 的离线断网锁`;
+    }
+
+    const nextCfg = saveConfigFn({
+      ...cfg,
+      apps: cfg.apps.map((a) =>
+        a.id === target.id
+          ? {
+              ...a,
+              executablePath: resolvedPath || a.executablePath,
+              enabled: locked ? true : a.enabled,
+              launchLocked: locked,
+            }
+          : a
+      ),
+    });
+
+    this.pushEvent(locked ? 'success' : 'info', actionMsg);
+    this.emit('state', this.getSnapshot());
+    return {
+      ok: true,
+      locked,
+      message: actionMsg,
+      config: nextCfg,
+      snapshot: this.getSnapshot(),
+    };
+  }
+
+  async unlockAllLaunchLocks(
+    saveConfigFn: (next: CleanKeeperConfig) => CleanKeeperConfig
+  ): Promise<LaunchLockActionResult> {
+    const cfg = this.getConfig();
+    await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
+    const nextCfg = saveConfigFn({
+      ...cfg,
+      apps: cfg.apps.map((a) => (a.launchLocked ? { ...a, launchLocked: false } : a)),
+    });
+    const message = '已一键解除全部应用的离线断网锁与系统防火墙封禁规则';
+    this.pushEvent('info', message);
+    this.emit('state', this.getSnapshot());
+    return {
+      ok: true,
+      locked: false,
+      message,
+      config: nextCfg,
+      snapshot: this.getSnapshot(),
+    };
+  }
+
+  async safeLaunchApp(appId: string): Promise<SafeLaunchResult> {
+    const cfg = this.getConfig();
+    const target = cfg.apps.find((a) => a.id === appId);
+    if (!target) {
+      return {
+        ok: false,
+        appId,
+        appName: '未知应用',
+        reason: '应用不存在于列表中',
+        message: '未找到该应用',
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    const exePath = (target.executablePath || '').trim();
+    if (!exePath || !fs.existsSync(exePath)) {
+      return {
+        ok: false,
+        appId: target.id,
+        appName: target.name,
+        reason: '未绑定有效的本机程序路径，请先点文件夹图标选择 .exe / .app',
+        message: '缺少可执行程序路径',
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    this.pushEvent('info', `安全启动核验中：正在为 ${target.name} 执行实时环境体检...`);
+    const report = await runIpInspection(cfg.policy, true);
+    this.lastReport = report;
+    const violation = this.findPolicyViolation(report);
+    if (violation) {
+      if (this.status !== 'watching') {
+        await this.firewall.sealAllLaunchLocks(cfg.apps);
+      }
+      const msg = `环境检测未通过，已拦截启动 ${target.name}：${violation}`;
+      this.pushEvent('warn', msg);
+      this.emit('state', this.getSnapshot());
+      return {
+        ok: false,
+        appId: target.id,
+        appName: target.name,
+        reason: violation,
+        message: msg,
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    if (this.status !== 'watching') {
+      const snap = await this.startWatching();
+      if (snap.status !== 'watching') {
+        return {
+          ok: false,
+          appId: target.id,
+          appName: target.name,
+          reason: snap.lastTripReason || '启动守护失败',
+          message: `未能开启守护，已拦截启动 ${target.name}`,
+          snapshot: snap,
+        };
+      }
+    } else {
+      await this.firewall.unsealLaunchLockForApp(target.id);
+    }
+
+    try {
+      if (process.platform === 'darwin' && exePath.toLowerCase().endsWith('.app')) {
+        spawn('open', ['-a', exePath], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn(exePath, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      }
+    } catch {
+      return {
+        ok: false,
+        appId: target.id,
+        appName: target.name,
+        reason: '系统拉起程序失败，请检查程序路径是否正确',
+        message: `无法启动 ${target.name}`,
+        snapshot: this.getSnapshot(),
+      };
+    }
+
+    const okMsg = `环境体检通过（${report.purityScore}分 · ${report.countryCode || '海外'}），已开启守护并安全启动 ${target.name}`;
+    this.pushEvent('success', okMsg);
+    setTimeout(() => {
+      void this.refreshProcesses();
+    }, 1800);
+    this.emit('state', this.getSnapshot());
+    return {
+      ok: true,
+      appId: target.id,
+      appName: target.name,
+      message: okMsg,
+      snapshot: this.getSnapshot(),
+    };
+  }
+
+  async resetTrip(force = false): Promise<ResetTripResult> {
+    const cfg = this.getConfig();
+
+    if (!force && !this.firewall.hasDisabledAdapters()) {
+      const fp1 = computeInterfaceFingerprint();
+      this.pushEvent('info', '正在核验网络恢复与稳定性...');
+      const report = await runIpInspection(cfg.policy, true);
+      this.lastReport = report;
+      await new Promise((r) => setTimeout(r, 600));
+      const fp2 = computeInterfaceFingerprint();
+
+      if (fp1 !== fp2) {
+        const reason = '系统网卡或路由仍在变动，请等待网络稳定后再安全解除';
+        this.pushEvent('warn', `暂未解除熔断：${reason}`);
+        this.emit('state', this.getSnapshot());
+        return { ok: false, forced: false, reason, snapshot: this.getSnapshot() };
+      }
+
+      const violation = this.findPolicyViolation(report);
+      if (violation) {
+        const reason = `当前网络仍未恢复安全（${violation}）`;
+        this.pushEvent('warn', `暂未解除熔断：${reason}`);
+        this.emit('state', this.getSnapshot());
+        return { ok: false, forced: false, reason, snapshot: this.getSnapshot() };
+      }
+    }
+
+    this.stopTimers();
+    if (this.firewall.isActive()) {
+      const res = await this.firewall.disableHardLock();
+      this.pushEvent('info', res.message);
+    }
+    this.status = 'idle';
+    this.startedAt = null;
+    this.lastTripReason = null;
+    await this.firewall.sealAllLaunchLocks(cfg.apps);
+    this.pushEvent(
+      force ? 'warn' : 'success',
+      force ? '已强制解除熔断，恢复待机' : '网络核验通过且无变动，已安全解除熔断'
+    );
+    this.emit('state', this.getSnapshot());
+    return { ok: true, forced: force, snapshot: this.getSnapshot() };
+  }
+
+  async emergencyKillNow(reason = '手动触发紧急熔断'): Promise<GuardStateSnapshot> {
+    this.stopTimers();
+    this.status = 'tripped';
+    this.startedAt = null;
+    this.lastTripReason = reason;
+    await this.executeKillSwitch(reason);
+    this.emit('state', this.getSnapshot());
+    return this.getSnapshot();
+  }
+
+  private stopTimers() {
+    if (this.ipTimer) clearInterval(this.ipTimer);
+    if (this.fastWatchTimer) clearInterval(this.fastWatchTimer);
+    if (this.procTimer) clearInterval(this.procTimer);
+    this.ipTimer = null;
+    this.fastWatchTimer = null;
+    this.procTimer = null;
+  }
+
+  private async runFastCheck() {
+    if (this.status !== 'watching') return;
+    const cfg = this.getConfig();
+
+    if (cfg.policy.watchInterfaceChanges) {
+      const currentFp = computeInterfaceFingerprint();
+      if (this.baselineIfaceFingerprint && currentFp !== this.baselineIfaceFingerprint) {
+        await this.trip('检测到系统网卡 / 路由环境发生变化');
+        return;
+      }
+    }
+
+    if (cfg.policy.proxyAddress.trim()) {
+      const alive = await checkProxyPortAlive(cfg.policy.proxyAddress, 1200);
+      if (alive === false) {
+        await this.trip(`本地代理端口 ${cfg.policy.proxyAddress} 已断开`);
+        return;
+      }
+    }
+  }
+
+  private findPolicyViolation(report: IpInspectionReport): string | null {
+    const { policy } = this.getConfig();
+
+    if (!report.defaultIp) return '无法获取公网出口 IP';
+    if (report.proxyAlive === false) return `代理端口 ${policy.proxyAddress} 不可达`;
+    if (policy.lockedIp.trim() && report.defaultIp !== policy.lockedIp.trim()) {
+      return `出口 IP 漂移：${policy.lockedIp.trim()} → ${report.defaultIp}`;
+    }
+    const blocked = new Set(policy.blockedCountries.map((c) => c.toUpperCase()));
+    if (report.countryCode && blocked.has(report.countryCode.toUpperCase())) {
+      return `出口位于受限地区 (${report.countryCode})`;
+    }
+    if (policy.requireConsistentExit && !report.exitConsistent) {
+      return `双出口不一致：${report.defaultIp} ≠ ${report.cloudflareIp}`;
+    }
+    if (report.purityScore < policy.minPurityScore) {
+      return `信任评分 (${report.purityScore}) 低于阈值 (${policy.minPurityScore})`;
+    }
+    return null;
+  }
+
+  private async evaluateReport(report: IpInspectionReport) {
+    const violation = this.findPolicyViolation(report);
+    if (violation) {
+      await this.trip(violation);
+    }
+  }
+
+  private async trip(reason: string) {
+    if (this.status === 'tripped') return;
+    this.stopTimers();
+    this.status = 'tripped';
+    this.startedAt = null;
+    this.lastTripReason = reason;
+    this.pushEvent('danger', `触发熔断：${reason}`);
+    await this.firewall.sealAllLaunchLocks(this.getConfig().apps);
+    await this.executeKillSwitch(reason);
+    this.emit('tripped', reason);
+    this.emit('state', this.getSnapshot());
+  }
+
+  private async executeKillSwitch(reason: string) {
+    const cfg = this.getConfig();
+    if (!cfg.policy.killOnTrip) {
+      this.pushEvent('warn', `仅告警未阻断：${reason}`);
+      return;
+    }
+
+    const action = cfg.policy.tripAction || 'firewall_block';
+
+    if (action === 'disable_network') {
+      const res = await this.firewall.disableSystemNetwork();
+      this.pushEvent(res.ok ? 'danger' : 'warn', res.message);
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      if (res.ok) return;
+    }
+
+    if (action === 'firewall_block') {
+      const res = await this.firewall.blockAppsOnTrip(cfg.apps);
+      this.pushEvent(res.ok ? 'danger' : 'warn', res.message);
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      if (res.ok) return;
+    }
+
+    await this.firewall.sealAllLaunchLocks(cfg.apps);
+
+    const matches = await findProtectedProcesses(cfg.apps);
+    this.activeProcesses = matches;
+    if (matches.length === 0) {
+      this.pushEvent('info', '未发现运行中的受保护进程');
+      return;
+    }
+
+    const res = await terminateProcessMatches(matches);
+    this.pushEvent('danger', `已安全终止 ${res.killed} 个受保护进程（保留 CleanKeeper 本体运行）`);
+    this.activeProcesses = await findProtectedProcesses(cfg.apps);
+  }
+}

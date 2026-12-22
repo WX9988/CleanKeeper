@@ -1,0 +1,696 @@
+import dns from 'dns';
+import net from 'net';
+import os from 'os';
+import { CustomIpLookupResult, GuardPolicy, HealthVerdict, IpInspectionReport } from '../types';
+
+const CHINA_ISP_IPV6_RE = /^(2408|2409|240e|2400:da00|2402:4e00|240c):/i;
+
+function ipv6Prefix64(ip: string): string {
+  return ip.toLowerCase().split(':').slice(0, 4).join(':');
+}
+
+async function queryOutboundIpv6(): Promise<string | null> {
+  const endpoints = ['https://v6.ident.me', 'https://api6.ipify.org'];
+  for (const url of endpoints) {
+    try {
+      const res = await fetchWithTimeout(url, 3200);
+      if (!res.ok) continue;
+      const text = (await res.text()).trim();
+      if (text.includes(':') && /^[0-9a-fA-F:]+$/.test(text)) {
+        return text;
+      }
+    } catch {
+    }
+  }
+  return null;
+}
+
+function classifyIpv6Leak(
+  localPublicIpv6: string[],
+  outboundIpv6: string | null,
+  exitCountryCode: string | null,
+  blockedCountries: string[]
+): { ipv6Status: 'isolated' | 'proxied' | 'leaked'; hasPublicIpv6Leak: boolean } {
+  if (localPublicIpv6.length === 0 && !outboundIpv6) {
+    return { ipv6Status: 'isolated', hasPublicIpv6Leak: false };
+  }
+  if (!outboundIpv6) {
+    return {
+      ipv6Status: localPublicIpv6.length > 0 ? 'proxied' : 'isolated',
+      hasPublicIpv6Leak: false,
+    };
+  }
+  const blockedSet = new Set(blockedCountries.map((c) => c.toUpperCase()));
+  const exitIsOverseas = Boolean(exitCountryCode && !blockedSet.has(exitCountryCode.toUpperCase()));
+  const localPrefixes = new Set(localPublicIpv6.map(ipv6Prefix64));
+  const matchesLocalPrefix = localPrefixes.has(ipv6Prefix64(outboundIpv6));
+  const looksChinaIsp = CHINA_ISP_IPV6_RE.test(outboundIpv6);
+
+  if (matchesLocalPrefix || (exitIsOverseas && looksChinaIsp)) {
+    return { ipv6Status: 'leaked', hasPublicIpv6Leak: true };
+  }
+  return {
+    ipv6Status: localPublicIpv6.length > 0 ? 'proxied' : 'isolated',
+    hasPublicIpv6Leak: false,
+  };
+}
+
+function inspectHostNetworkSecurity() {
+  const ifaces = os.networkInterfaces();
+  const publicIpv6Addresses: string[] = [];
+  let tunActive = false;
+  let activeInterfaceCount = 0;
+
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    let hasActiveAddr = false;
+    if (/(tun|utun|wintun|clash|mihomo|meta|sing|wireguard|wg\d|tailscale|warp|tap)/i.test(name)) {
+      tunActive = true;
+    }
+    for (const item of list) {
+      if (item.internal) continue;
+      hasActiveAddr = true;
+      if (item.family === 'IPv4' && (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))) {
+        tunActive = true;
+      }
+      if (item.family === 'IPv6') {
+        const addr = item.address.toLowerCase();
+        const isGlobalUnicast = /^[23][0-9a-f]{3}:/.test(addr);
+        if (isGlobalUnicast && !publicIpv6Addresses.includes(item.address)) {
+          publicIpv6Addresses.push(item.address);
+        }
+      }
+    }
+    if (hasActiveAddr) activeInterfaceCount += 1;
+  }
+
+  const proxyEnvKeys = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy'];
+  const proxyEnvVars = proxyEnvKeys.filter((k) => Boolean(process.env[k]?.trim()));
+
+  return {
+    publicIpv6Addresses,
+    hasPublicIpv6Leak: publicIpv6Addresses.length > 0,
+    tunActive,
+    activeInterfaceCount,
+    proxyEnvVars,
+  };
+}
+
+const DOMESTIC_DNS_SERVERS = new Set([
+  '114.114.114.114',
+  '114.114.115.115',
+  '223.5.5.5',
+  '223.6.6.6',
+  '119.29.29.29',
+  '182.254.116.116',
+  '180.76.76.76',
+  '1.2.4.8',
+  '210.2.4.8',
+]);
+
+function identifyDnsProvider(servers: string[]): string {
+  const first = (servers[0] || '').trim();
+  if (!first) return '系统默认';
+  if (first.startsWith('8.8.')) return 'Google';
+  if (first === '1.1.1.1' || first === '1.0.0.1') return 'Cloudflare';
+  if (first === '9.9.9.9') return 'Quad9';
+  if (first === '223.5.5.5' || first === '223.6.6.6') return 'AliDNS';
+  if (first === '119.29.29.29') return 'DNSPod';
+  if (first.startsWith('114.114.')) return '114DNS';
+  if (first.startsWith('127.') || first === '::1') return '本地代理 DNS';
+  if (first.startsWith('192.168.') || first.startsWith('10.') || first.startsWith('172.')) {
+    return '局域网 / TUN DNS';
+  }
+  return first;
+}
+
+function formatUtcOffset(offsetSec: number | null): string {
+  if (offsetSec === null || !Number.isFinite(offsetSec)) return '';
+  const sign = offsetSec >= 0 ? '+' : '-';
+  const absHours = Math.abs(offsetSec) / 3600;
+  const label = Number.isInteger(absHours) ? String(absHours) : absHours.toFixed(1);
+  return `UTC${sign}${label}`;
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'CleanKeeper/1.0.0',
+        Accept: 'application/json, text/plain, */*',
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function checkProxyPortAlive(proxyAddress: string, timeoutMs = 1500): Promise<boolean | null> {
+  const trimmed = proxyAddress.trim();
+  if (!trimmed) return Promise.resolve(null);
+
+  const cleaned = trimmed.replace(/^https?:\/\//i, '').replace(/^socks5?:\/\//i, '');
+  const [host, portStr] = cleaned.split(':');
+  const port = Number(portStr);
+  if (!host || !Number.isInteger(port) || port <= 0 || port > 65535) {
+    return Promise.resolve(false);
+  }
+
+  return new Promise((resolve) => {
+    const socket = net.createConnection({ host, port });
+    let settled = false;
+    const done = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      socket.destroy();
+      resolve(ok);
+    };
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => done(true));
+    socket.once('timeout', () => done(false));
+    socket.once('error', () => done(false));
+  });
+}
+
+interface PrimaryIpInfo {
+  ip: string | null;
+  countryCode: string | null;
+  countryName: string | null;
+  regionName: string | null;
+  city: string | null;
+  asn: string | null;
+  org: string | null;
+  timezone: string | null;
+  offsetSec: number | null;
+  ipType: 'residential' | 'datacenter' | 'business' | 'unknown';
+  isDatacenter: boolean;
+  isProxy: boolean;
+  isVpn: boolean;
+  isTor: boolean;
+  isCrawler: boolean;
+  isAbuser: boolean;
+}
+
+const ipInfoCache = new Map<string, { data: PrimaryIpInfo; expiresAt: number }>();
+
+async function queryIpApiCom(): Promise<PrimaryIpInfo | null> {
+  try {
+    const res = await fetchWithTimeout(
+      'http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,timezone,offset,isp,org,as,proxy,hosting,query',
+      5000
+    );
+    if (!res.ok) return null;
+    const d = (await res.json()) as Record<string, any>;
+    if (!d || d.status !== 'success' || !d.query) return null;
+    const asMatch = String(d.as || '').match(/^(AS\d+)/i);
+    const isDatacenter = Boolean(d.hosting);
+    return {
+      ip: String(d.query),
+      countryCode: d.countryCode ? String(d.countryCode).toUpperCase() : null,
+      countryName: d.country ? String(d.country) : null,
+      regionName: d.regionName ? String(d.regionName) : null,
+      city: d.city ? String(d.city) : null,
+      asn: asMatch ? asMatch[1].toUpperCase() : null,
+      org: String(d.isp || d.org || '').trim() || null,
+      timezone: d.timezone ? String(d.timezone) : null,
+      offsetSec: typeof d.offset === 'number' ? d.offset : null,
+      ipType: isDatacenter ? 'datacenter' : 'residential',
+      isDatacenter,
+      isProxy: Boolean(d.proxy),
+      isVpn: false,
+      isTor: false,
+      isCrawler: false,
+      isAbuser: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryIpWhoIs(): Promise<PrimaryIpInfo | null> {
+  try {
+    const res = await fetchWithTimeout('https://ipwho.is/', 5000);
+    if (!res.ok) return null;
+    const d = (await res.json()) as Record<string, any>;
+    if (!d || d.success === false || !d.ip) return null;
+    const orgStr = String(d.connection?.isp || d.connection?.org || '').trim();
+    const looksHosting = /(cloud|amazon|aws|google|digitalocean|linode|vultr|hetzner|ovh|alibaba|tencent|datacenter|hosting|server|cnserver)/i.test(
+      orgStr
+    );
+    return {
+      ip: String(d.ip),
+      countryCode: d.country_code ? String(d.country_code).toUpperCase() : null,
+      countryName: d.country ? String(d.country) : null,
+      regionName: d.region ? String(d.region) : null,
+      city: d.city ? String(d.city) : null,
+      asn: d.connection?.asn ? `AS${d.connection.asn}` : null,
+      org: orgStr || null,
+      timezone: d.timezone?.id ? String(d.timezone.id) : null,
+      offsetSec: typeof d.timezone?.offset === 'number' ? d.timezone.offset : null,
+      ipType: looksHosting ? 'datacenter' : 'residential',
+      isDatacenter: looksHosting,
+      isProxy: false,
+      isVpn: false,
+      isTor: false,
+      isCrawler: false,
+      isAbuser: false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function queryChinaSplitExit(): Promise<{ ip: string | null; location: string | null }> {
+  try {
+    const res = await fetchWithTimeout('https://myip.ipip.net/json', 3500);
+    if (res.ok) {
+      const d = (await res.json()) as Record<string, any>;
+      if (d?.data?.ip) {
+        const loc = Array.isArray(d.data.location)
+          ? d.data.location.filter(Boolean).join(' ')
+          : null;
+        return { ip: String(d.data.ip), location: loc };
+      }
+    }
+  } catch {
+  }
+  return { ip: null, location: null };
+}
+
+async function queryPrimaryIpInfo(knownIp: string | null, forceRefresh = false): Promise<PrimaryIpInfo> {
+  if (!forceRefresh && knownIp) {
+    const cached = ipInfoCache.get(knownIp);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
+  const [fromIpApiCom, fromIpWhoIs] = await Promise.all([queryIpApiCom(), queryIpWhoIs()]);
+  const base = fromIpApiCom || fromIpWhoIs;
+
+  if (!base) {
+    return {
+      ip: knownIp,
+      countryCode: null,
+      countryName: null,
+      regionName: null,
+      city: null,
+      asn: null,
+      org: null,
+      timezone: null,
+      offsetSec: null,
+      ipType: 'unknown',
+      isDatacenter: false,
+      isProxy: false,
+      isVpn: false,
+      isTor: false,
+      isCrawler: false,
+      isAbuser: false,
+    };
+  }
+
+  const merged: PrimaryIpInfo = {
+    ...base,
+    countryName: base.countryName || fromIpWhoIs?.countryName || null,
+    regionName: base.regionName || fromIpWhoIs?.regionName || null,
+    city: base.city || fromIpWhoIs?.city || null,
+    asn: base.asn || fromIpWhoIs?.asn || null,
+    org: base.org || fromIpWhoIs?.org || null,
+    timezone: base.timezone || fromIpWhoIs?.timezone || null,
+    offsetSec: base.offsetSec ?? fromIpWhoIs?.offsetSec ?? null,
+    isDatacenter: base.isDatacenter || Boolean(fromIpWhoIs?.isDatacenter),
+  };
+
+  if (merged.ip) {
+    ipInfoCache.set(merged.ip, { data: merged, expiresAt: Date.now() + 5 * 60 * 1000 });
+  }
+  return merged;
+}
+
+interface CloudflareTraceInfo {
+  ip: string | null;
+  loc: string | null;
+  colo: string | null;
+  warp: string | null;
+  http: string | null;
+  tls: string | null;
+}
+
+export async function queryCloudflareTrace(): Promise<CloudflareTraceInfo> {
+  try {
+    const res = await fetchWithTimeout('https://www.cloudflare.com/cdn-cgi/trace', 4500);
+    if (!res.ok) {
+      return { ip: null, loc: null, colo: null, warp: null, http: null, tls: null };
+    }
+    const text = await res.text();
+    const map: Record<string, string> = {};
+    for (const line of text.split('\n')) {
+      const idx = line.indexOf('=');
+      if (idx > 0) {
+        map[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+      }
+    }
+    return {
+      ip: map.ip || null,
+      loc: map.loc ? map.loc.toUpperCase() : null,
+      colo: map.colo || null,
+      warp: map.warp || null,
+      http: map.http || null,
+      tls: map.tls || null,
+    };
+  } catch {
+    return { ip: null, loc: null, colo: null, warp: null, http: null, tls: null };
+  }
+}
+
+async function queryDnsExit(): Promise<{ ip: string | null; geo: string | null }> {
+  try {
+    const rand = Math.random().toString(36).slice(2, 10);
+    const res = await fetchWithTimeout(`http://${rand}.edns.ip-api.com/json`, 3500);
+    if (res.ok) {
+      const d = (await res.json()) as Record<string, any>;
+      if (d?.dns?.ip) {
+        return {
+          ip: String(d.dns.ip),
+          geo: d.dns.geo ? String(d.dns.geo) : null,
+        };
+      }
+    }
+  } catch {
+  }
+  try {
+    const res = await fetchWithTimeout('http://edns.ip-api.com/json', 3500);
+    if (res.ok) {
+      const d = (await res.json()) as Record<string, any>;
+      if (d?.dns?.ip) {
+        return {
+          ip: String(d.dns.ip),
+          geo: d.dns.geo ? String(d.dns.geo) : null,
+        };
+      }
+    }
+  } catch {
+  }
+  return { ip: null, geo: null };
+}
+
+export async function lookupCustomIp(ipRaw: string): Promise<CustomIpLookupResult> {
+  const ip = ipRaw.trim();
+  if (!ip || !/^[0-9a-fA-F.:]+$/.test(ip)) {
+    return {
+      ip,
+      countryCode: null,
+      countryName: null,
+      regionName: null,
+      city: null,
+      asn: null,
+      org: null,
+      timezone: null,
+      ipType: 'unknown',
+      isDatacenter: false,
+      isProxy: false,
+      purityScore: 0,
+      error: '请输入有效的 IPv4 或 IPv6 地址',
+    };
+  }
+  try {
+    const res = await fetchWithTimeout(
+      `http://ip-api.com/json/${encodeURIComponent(ip)}?fields=status,message,country,countryCode,regionName,city,timezone,isp,org,as,proxy,hosting,query`,
+      5000
+    );
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const d = (await res.json()) as Record<string, any>;
+    if (d.status !== 'success') {
+      return {
+        ip,
+        countryCode: null,
+        countryName: null,
+        regionName: null,
+        city: null,
+        asn: null,
+        org: null,
+        timezone: null,
+        ipType: 'unknown',
+        isDatacenter: false,
+        isProxy: false,
+        purityScore: 0,
+        error: d.message || '查询失败',
+      };
+    }
+    const asMatch = String(d.as || '').match(/^(AS\d+)/i);
+    const isDatacenter = Boolean(d.hosting);
+    const isProxy = Boolean(d.proxy);
+    let score = 100;
+    if (['CN', 'HK', 'MO', 'RU', 'KP', 'IR'].includes(String(d.countryCode || '').toUpperCase())) {
+      score -= 45;
+    }
+    if (isDatacenter) score -= 22;
+    if (isProxy) score -= 15;
+    score = Math.max(0, Math.min(100, score));
+    return {
+      ip: String(d.query || ip),
+      countryCode: d.countryCode ? String(d.countryCode).toUpperCase() : null,
+      countryName: d.country ? String(d.country) : null,
+      regionName: d.regionName ? String(d.regionName) : null,
+      city: d.city ? String(d.city) : null,
+      asn: asMatch ? asMatch[1].toUpperCase() : null,
+      org: String(d.isp || d.org || '').trim() || null,
+      timezone: d.timezone ? String(d.timezone) : null,
+      ipType: isDatacenter ? 'datacenter' : 'residential',
+      isDatacenter,
+      isProxy,
+      purityScore: score,
+    };
+  } catch {
+    return {
+      ip,
+      countryCode: null,
+      countryName: null,
+      regionName: null,
+      city: null,
+      asn: null,
+      org: null,
+      timezone: null,
+      ipType: 'unknown',
+      isDatacenter: false,
+      isProxy: false,
+      purityScore: 0,
+      error: '查询超时，请稍后重试',
+    };
+  }
+}
+
+export async function runIpInspection(
+  policy: GuardPolicy,
+  forceRefresh = false
+): Promise<IpInspectionReport> {
+  const checkedAt = new Date().toISOString();
+  const dnsServers = dns.getServers();
+  const dnsProvider = identifyDnsProvider(dnsServers);
+  const hostSec = inspectHostNetworkSecurity();
+
+  const localTzId = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
+  const localOffsetSec = -new Date().getTimezoneOffset() * 60;
+  const localOffsetLabel = formatUtcOffset(localOffsetSec);
+  const localTimezone = localOffsetLabel ? `${localTzId} (${localOffsetLabel})` : localTzId;
+
+  const [cf, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
+    queryCloudflareTrace(),
+    queryChinaSplitExit(),
+    queryDnsExit(),
+    checkProxyPortAlive(policy.proxyAddress),
+    queryOutboundIpv6(),
+  ]);
+
+  const usingLocalProxyDns = dnsServers.some((s) => {
+    const v = s.trim();
+    return v === '127.0.0.1' || v === '::1' || v.startsWith('198.18.') || v.startsWith('198.19.');
+  });
+  const hasRawDomesticOsDns = dnsServers.some((s) => DOMESTIC_DNS_SERVERS.has(s.trim()));
+  const dnsGeoLooksChina = Boolean(dnsExit.geo && /\bchina\b/i.test(dnsExit.geo));
+  const dnsLeakWarning = hasRawDomesticOsDns || (!usingLocalProxyDns && dnsGeoLooksChina);
+
+  const primary = await queryPrimaryIpInfo(cf.ip, forceRefresh);
+  const defaultIp = primary.ip || cf.ip;
+  const countryCode = primary.countryCode || cf.loc;
+  const exitConsistent = Boolean(defaultIp && cf.ip ? defaultIp === cf.ip : true);
+
+  const ipOffsetLabel = formatUtcOffset(primary.offsetSec);
+  const ipTimezone = primary.timezone
+    ? ipOffsetLabel
+      ? `${primary.timezone} (${ipOffsetLabel})`
+      : primary.timezone
+    : null;
+
+  const timezoneMatch = primary.timezone
+    ? primary.timezone === localTzId ||
+      (primary.offsetSec !== null && primary.offsetSec === localOffsetSec)
+    : true;
+
+  let score = 100;
+  const reasons: string[] = [];
+
+  if (!defaultIp) {
+    return {
+      checkedAt,
+      defaultIp: null,
+      cloudflareIp: cf.ip,
+      cloudflareLoc: cf.loc,
+      cloudflareColo: cf.colo,
+      cloudflareWarp: cf.warp,
+      cloudflareHttp: cf.http,
+      cloudflareTls: cf.tls,
+      chinaIp: cnExit.ip,
+      chinaLocation: cnExit.location,
+      exitConsistent: false,
+      countryCode: null,
+      countryName: null,
+      regionName: null,
+      city: null,
+      asn: null,
+      org: null,
+      ipTimezone: null,
+      localTimezone,
+      timezoneMatch: false,
+      ipType: 'unknown',
+      isDatacenter: false,
+      isProxy: false,
+      isVpn: false,
+      isTor: false,
+      isCrawler: false,
+      isAbuser: false,
+      isBlockedRegion: true,
+      dnsServers,
+      dnsProvider,
+      dnsExitIp: dnsExit.ip,
+      dnsExitGeo: dnsExit.geo,
+      dnsLeakWarning,
+      publicIpv6Addresses: hostSec.publicIpv6Addresses,
+      outboundIpv6,
+      ipv6Status: hostSec.publicIpv6Addresses.length > 0 ? 'proxied' : 'isolated',
+      hasPublicIpv6Leak: false,
+      tunActive: hostSec.tunActive,
+      activeInterfaceCount: hostSec.activeInterfaceCount,
+      proxyEnvVars: hostSec.proxyEnvVars,
+      proxyAlive,
+      purityScore: 0,
+      verdict: 'danger',
+      reasons: ['无法获取公网出口 IP'],
+      error: 'Unable to resolve exit IP',
+    };
+  }
+
+  const blockedSet = new Set(policy.blockedCountries.map((c) => c.toUpperCase()));
+  const isBlockedRegion = Boolean(countryCode && blockedSet.has(countryCode));
+
+  const ipv6Eval = classifyIpv6Leak(
+    hostSec.publicIpv6Addresses,
+    outboundIpv6,
+    countryCode,
+    policy.blockedCountries
+  );
+
+  if (isBlockedRegion) {
+    score -= 45;
+    reasons.push(`受限地区 (${countryCode})`);
+  }
+  if (ipv6Eval.hasPublicIpv6Leak) {
+    score -= 15;
+    reasons.push('真实 IPv6 旁路泄露');
+  }
+  if (primary.isDatacenter) {
+    score -= 22;
+    reasons.push('机房 IP');
+  }
+  if (primary.isProxy || primary.isVpn) {
+    score -= 15;
+    reasons.push('代理 / VPN 标记');
+  }
+  if (primary.isTor) {
+    score -= 40;
+    reasons.push('Tor 出口');
+  }
+  if (primary.isCrawler) {
+    score -= 15;
+    reasons.push('爬虫特征');
+  }
+  if (primary.isAbuser) {
+    score -= 30;
+    reasons.push('历史滥用记录');
+  }
+  if (!exitConsistent) {
+    score -= 15;
+    reasons.push('双出口不一致');
+  }
+  if (dnsLeakWarning) {
+    score -= 10;
+    reasons.push('国内公共 DNS');
+  }
+  if (proxyAlive === false) {
+    score -= 30;
+    reasons.push(`代理端口不可达 (${policy.proxyAddress})`);
+  }
+
+  score = Math.max(0, Math.min(100, score));
+
+  let verdict: HealthVerdict = 'clean';
+  if (isBlockedRegion || proxyAlive === false || score < 55) {
+    verdict = 'danger';
+  } else if (score < 80 || !exitConsistent || dnsLeakWarning) {
+    verdict = 'caution';
+  }
+
+  if (reasons.length === 0) {
+    reasons.push('出口纯净');
+  }
+
+  return {
+    checkedAt,
+    defaultIp,
+    cloudflareIp: cf.ip,
+    cloudflareLoc: cf.loc,
+    cloudflareColo: cf.colo,
+    cloudflareWarp: cf.warp,
+    cloudflareHttp: cf.http,
+    cloudflareTls: cf.tls,
+    chinaIp: cnExit.ip || defaultIp,
+    chinaLocation: cnExit.location,
+    exitConsistent,
+    countryCode,
+    countryName: primary.countryName,
+    regionName: primary.regionName,
+    city: primary.city,
+    asn: primary.asn,
+    org: primary.org,
+    ipTimezone,
+    localTimezone,
+    timezoneMatch,
+    ipType: primary.ipType,
+    isDatacenter: primary.isDatacenter,
+    isProxy: primary.isProxy,
+    isVpn: primary.isVpn,
+    isTor: primary.isTor,
+    isCrawler: primary.isCrawler,
+    isAbuser: primary.isAbuser,
+    isBlockedRegion,
+    dnsServers,
+    dnsProvider,
+    dnsExitIp: dnsExit.ip,
+    dnsExitGeo: dnsExit.geo,
+    dnsLeakWarning,
+    publicIpv6Addresses: hostSec.publicIpv6Addresses,
+    outboundIpv6,
+    ipv6Status: ipv6Eval.ipv6Status,
+    hasPublicIpv6Leak: ipv6Eval.hasPublicIpv6Leak,
+    tunActive: hostSec.tunActive,
+    activeInterfaceCount: hostSec.activeInterfaceCount,
+    proxyEnvVars: hostSec.proxyEnvVars,
+    proxyAlive,
+    purityScore: score,
+    verdict,
+    reasons,
+  };
+}

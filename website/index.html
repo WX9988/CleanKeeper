@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CleanKeeper · 开源跨平台网络纯净守护与防封熔断工具</title>
+  <link rel="icon" type="image/png" href="./assets/logo.png" />
+  <script src="./config.js"></script>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #f5f5f7;
+      --card: #ffffff;
+      --border: #e8e8ed;
+      --text: #1d1d1f;
+      --muted: #6e6e73;
+      --green: #34c759;
+      --green-hover: #2fb851;
+      --blue: #4285f4;
+      --amber: #ff9500;
+      --red: #ff3b30;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.6;
+    }
+    a { color: inherit; text-decoration: none; }
+    .container { max-width: 1040px; margin: 0 auto; padding: 0 24px; }
+
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      background: rgba(255, 255, 255, 0.86);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .brand img { width: 30px; height: 30px; border-radius: 50%; }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+    .nav-links a:hover { color: var(--text); }
+    .nav-cta {
+      background: var(--text);
+      color: #fff !important;
+      padding: 7px 16px;
+      border-radius: 999px;
+      font-size: 13px;
+      font-weight: 500;
+      transition: opacity .15s;
+    }
+    .nav-cta:hover { opacity: 0.88; }
+
+    .hero {
+      padding: 82px 0 68px;
+      text-align: center;
+      background: linear-gradient(180deg, #fafbfd 0%, #ffffff 100%);
+      border-bottom: 1px solid #f0f0f5;
+    }
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 14px;
+      border-radius: 999px;
+      background: rgba(52, 199, 89, 0.11);
+      color: #1f8b3c;
+      font-size: 12.5px;
+      font-weight: 600;
+      margin-bottom: 24px;
+    }
+    .hero-badge .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--green);
+    }
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 52px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      max-width: 780px;
+      margin: 0 auto 18px;
+    }
+    .hero p {
+      font-size: 16.5px;
+      color: var(--muted);
+      max-width: 620px;
+      margin: 0 auto 34px;
+    }
+    .dl-group {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      padding: 13px 24px;
+      border-radius: 14px;
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid transparent;
+      transition: transform .12s, background .15s, border-color .15s;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: var(--green);
+      color: #fff;
+      box-shadow: 0 6px 20px rgba(52, 199, 89, 0.26);
+    }
+    .btn-primary:hover { background: var(--green-hover); }
+    .btn-secondary {
+      background: #fff;
+      color: var(--text);
+      border-color: #d8d8df;
+    }
+    .btn-secondary:hover { background: var(--surface); }
+    .dl-meta {
+      font-size: 12.5px;
+      color: #86868b;
+    }
+
+    .section { padding: 72px 0; }
+    .section-alt { background: var(--surface); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+    .section-head {
+      text-align: center;
+      max-width: 600px;
+      margin: 0 auto 44px;
+    }
+    .section-head h2 {
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      margin-bottom: 10px;
+    }
+    .section-head p { font-size: 14.5px; color: var(--muted); }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 26px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.02);
+    }
+    .icon-box {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 16px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .icon-green { background: rgba(52,199,89,0.12); color: #1f8b3c; }
+    .icon-amber { background: rgba(255,149,0,0.14); color: #b86200; }
+    .icon-blue { background: rgba(66,133,244,0.12); color: #2563eb; }
+    .card h3 { font-size: 16.5px; font-weight: 600; margin-bottom: 8px; letter-spacing: -0.01em; }
+    .card p { font-size: 13.5px; color: var(--muted); line-height: 1.65; }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin-top: 28px;
+    }
+    .mini-card {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 18px;
+    }
+    .mini-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(52,199,89,0.12);
+      color: #1f8b3c;
+      margin-bottom: 8px;
+    }
+    .mini-card h4 { font-size: 14px; font-weight: 600; margin-bottom: 4px; }
+    .mini-card p { font-size: 12px; color: var(--muted); }
+
+    .community-box {
+      display: grid;
+      grid-template-columns: 1.25fr 0.75fr;
+      gap: 36px;
+      align-items: center;
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      padding: 40px;
+      box-shadow: 0 8px 30px rgba(0,0,0,0.03);
+    }
+    .community-box h2 { font-size: 26px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 12px; }
+    .community-box p { font-size: 14.5px; color: var(--muted); margin-bottom: 14px; line-height: 1.75; }
+    .slogan {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 12px;
+      background: rgba(66,133,244,0.08);
+      color: #2563eb;
+      font-size: 13.5px;
+      font-weight: 600;
+      margin-top: 6px;
+    }
+    .qr-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+    }
+    .qr-wrap img {
+      width: 210px;
+      height: 210px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: #fff;
+      padding: 6px;
+    }
+    .qr-wrap span { font-size: 12px; color: #86868b; }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 28px 0;
+      font-size: 12.5px;
+      color: #86868b;
+    }
+    .foot-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .foot-links { display: flex; gap: 18px; }
+    .foot-links a:hover { color: var(--text); }
+
+    @media (max-width: 860px) {
+      .grid-3, .community-box { grid-template-columns: 1fr; }
+      .grid-4 { grid-template-columns: repeat(2, 1fr); }
+      .nav-links a:not(.nav-cta) { display: none; }
+    }
+    @media (max-width: 520px) {
+      .grid-4 { grid-template-columns: 1fr; }
+      .community-box { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand">
+        <img src="./assets/logo.png" alt="CleanKeeper" />
+        <span>CleanKeeper</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">核心防线</a>
+        <a href="#lock">冷启动锁</a>
+        <a href="#community">AI 交流社群</a>
+        <a id="navGithub" href="#download" target="_blank" rel="noopener">GitHub</a>
+        <a href="#download" class="nav-cta">免费下载</a>
+      </div>
+    </div>
+  </header>
+
+  <section id="download" class="hero">
+    <div class="container">
+      <div class="hero-badge">
+        <span class="dot"></span>
+        <span id="versionBadge">MIT 开源 · 永久免费 · v1.0.0</span>
+      </div>
+      <h1>给 AI 工具的每一条网络请求，<br />上好安全锁</h1>
+      <p>
+        面向 Claude Desktop、Orca、Cursor、ChatGPT 等海外软件的跨平台网络纯净守护与毫秒级防封熔断工具，彻底杜绝代理掉线与冷启动真实 IP 泄露。
+      </p>
+      <div class="dl-group">
+        <a id="dlWin" href="#" class="btn btn-primary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M3 5.55 10.67 4.5v7.05H3V5.55zm8.67-1.19L21 3v8.55h-9.33V4.36zM3 12.45h7.67v7.05L3 18.45v-6zm8.67 0H21V21l-9.33-1.36v-7.19z"/></svg>
+          <span>下载 Windows 版 (.exe)</span>
+        </a>
+        <a id="dlMac" href="#" class="btn btn-secondary">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.32c.67-.81 1.12-1.94 1-3.07-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.86-1.01 2.96 1.08.08 2.16-.54 2.83-1.34"/></svg>
+          <span>下载 macOS 版 (.dmg)</span>
+        </a>
+      </div>
+      <div id="dlMeta" class="dl-meta">支持 Windows 10/11 与 macOS (Apple Silicon / Intel) · 安装包通过 GitHub Actions 公开透明构建</div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="container">
+      <div class="section-head">
+        <h2>不只是 IP 查询，更是实时在岗的防封守护</h2>
+        <p>借鉴 Cage 隔离理念，将 8 项防泄露防线、毫秒级熔断、冷启动锁与 11 项专业网络诊断融于一体</p>
+      </div>
+      <div class="grid-3">
+        <div class="card">
+          <div class="icon-box icon-green">01</div>
+          <h3>默认「仅断应用网」不关软件</h3>
+          <p>检测到代理断开、网卡切换或节点漂移落入禁区时，默认从应用层切断受保护软件的联网而不关闭窗口、不丢手头内容；微信、飞书等「免熔断」白名单永久放行。</p>
+        </div>
+        <div id="lock" class="card">
+          <div class="icon-box icon-amber">02</div>
+          <h3>三层「冷启动防泄露锁」</h3>
+          <p>支持开机静默自启守护、应用内「▶ 安全启动」先过体检再拉起，以及可选系统级「🔒 离线断网锁」——就算关掉 CleanKeeper 直接双击 Claude，也一字节流量发不出去。</p>
+        </div>
+        <div class="card">
+          <div class="icon-box icon-blue">03</div>
+          <h3>集成全套专业网络诊断</h3>
+          <p>一站式内嵌 IP 分流检测、Claude AI 风控评分、DNS 泄露、WebRTC 泄露、Cloudflare 边缘节点、全球 Ping 与 WHOIS 查询，省去来回切网页的繁琐。</p>
+        </div>
+      </div>
+
+      <div class="grid-4">
+        <div class="mini-card">
+          <span class="mini-tag">防线 1</span>
+          <h4>出口禁区隔离</h4>
+          <p>实时拦截落入 CN / HK / MO 等受限地区的异常出口</p>
+        </div>
+        <div class="mini-card">
+          <span class="mini-tag">防线 2</span>
+          <h4>出口 IP 锁定</h4>
+          <p>一键锁定当前纯净 IP，节点悄悄漂移立刻熔断</p>
+        </div>
+        <div class="mini-card">
+          <span class="mini-tag">防线 3</span>
+          <h4>公网 IPv6 旁路</h4>
+          <p>实测对外 IPv6 出口，精准区分代理接管与真实泄露</p>
+        </div>
+        <div class="mini-card">
+          <span class="mini-tag">防线 4</span>
+          <h4>DNS 与时区指纹</h4>
+          <p>核验代理 DNS 接管状态与系统时区归属地一致性</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="community" class="section section-alt">
+    <div class="container">
+      <div class="community-box">
+        <div>
+          <h2>坚持开源免费，共建高质量 AI 交流社群</h2>
+          <p>
+            CleanKeeper 坚持 MIT 开源精神，永久免费开放给全球伙伴使用。我们希望帮你省去环境排查与防封的琐碎困扰，让更多国内小伙伴能安心用好这一代 AI 工具，做出属于自己的一份事业。
+          </p>
+          <p>
+            同一套开源账号体系还通用我们旗下的「免费直播提词器」等工具，一次邮箱验证即可全系通用。欢迎扫码加入交流社群，一起分享实战经验、防封技巧与 AI 前沿应用。
+          </p>
+          <div class="slogan">高质量 AI 资源交流社群 · 一起迈向无限可能的 AI 时代</div>
+        </div>
+        <div class="qr-wrap">
+          <img src="./assets/community-qr.png" alt="CleanKeeper AI 交流社群二维码" />
+          <span>微信扫码添加好友，备注 CleanKeeper 即可交流入群</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="container foot-row">
+      <div>© 2026 CleanKeeper Contributors · MIT License</div>
+      <div class="foot-links">
+        <a id="footGithub" href="#download" target="_blank" rel="noopener">GitHub 开源仓库</a>
+        <a href="./admin/">管理后台</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (async function initSite() {
+      const cfg = window.CK_SITE_CONFIG || {};
+      const repo = (cfg.githubRepo || '').trim();
+      const versionBadge = document.getElementById('versionBadge');
+      const dlWin = document.getElementById('dlWin');
+      const dlMac = document.getElementById('dlMac');
+      const dlMeta = document.getElementById('dlMeta');
+      const navGithub = document.getElementById('navGithub');
+      const footGithub = document.getElementById('footGithub');
+
+      if (!repo) {
+        const showPending = (e) => {
+          e.preventDefault();
+          alert('安装包即将同步至 GitHub Releases，发布完成后此处将自动提供一键直链下载。');
+        };
+        dlWin.addEventListener('click', showPending);
+        dlMac.addEventListener('click', showPending);
+        return;
+      }
+
+      const repoUrl = 'https://github.com/' + repo;
+      const releasesUrl = repoUrl + '/releases/latest';
+      navGithub.href = repoUrl;
+      footGithub.href = repoUrl;
+      dlWin.href = releasesUrl;
+      dlMac.href = releasesUrl;
+
+      try {
+        const res = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
+        if (!res.ok) return;
+        const rel = await res.json();
+        const tag = rel.tag_name || ('v' + (cfg.version || '1.0.0'));
+        versionBadge.textContent = 'MIT 开源 · 永久免费 · ' + tag;
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const winAsset = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
+        const macAsset = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
+        if (winAsset && winAsset.browser_download_url) dlWin.href = winAsset.browser_download_url;
+        if (macAsset && macAsset.browser_download_url) dlMac.href = macAsset.browser_download_url;
+        dlMeta.textContent = '最新版本 ' + tag + ' · 支持 Windows 10/11 与 macOS · 全部代码在 GitHub 公开可审计';
+      } catch (_) {}
+    })();
+  </script>
+</body>
+</html>

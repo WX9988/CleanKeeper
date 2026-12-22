@@ -1,0 +1,650 @@
+import path from 'path';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
+import { AuthStore } from './core/authStore';
+import {
+  cloudSendTelemetry,
+  fetchRemoteAppConfig,
+  getAuthClientConfig,
+} from './core/cloudConfig';
+import { ConfigStore } from './core/configStore';
+import { GuardEngine } from './core/guardEngine';
+import { lookupCustomIp } from './core/ipInspector';
+import { checkForUpdates, getAppMeta } from './core/updater';
+import {
+  fetchOfficialServiceStatuses,
+  runConnectivityTest,
+  runPingBatch,
+} from './core/networkTools';
+import { extractFileIconDataUrl, listInstalledApps, scanLocalApps } from './platform/appScanner';
+import {
+  CleanKeeperConfig,
+  ConnectivityRegionId,
+  GuardMode,
+  GuardStateSnapshot,
+  GuardStatus,
+  TripAction,
+} from './types';
+
+let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let authStore: AuthStore;
+let configStore: ConfigStore;
+let guardEngine: GuardEngine;
+let isQuitting = false;
+
+const gotSingleInstanceLock =
+  process.env.CLEANKEEPER_E2E === '1' ? true : app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    showMainWindow();
+  });
+}
+
+const trayIconCache = new Map<GuardStatus, Electron.NativeImage>();
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (process.platform === 'win32') {
+    mainWindow.setSkipTaskbar(false);
+  } else if (process.platform === 'darwin') {
+    app.dock?.show();
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function hideToSilentBackground() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.hide();
+    if (process.platform === 'win32') {
+      mainWindow.setSkipTaskbar(true);
+    } else if (process.platform === 'darwin') {
+      app.dock?.hide();
+    }
+  }
+}
+
+function applyLoginItemSetting(enabled: boolean) {
+  if (process.env.CLEANKEEPER_E2E === '1') return;
+  try {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
+      app.setLoginItemSettings({
+        openAtLogin: enabled,
+        openAsHidden: true,
+        args: app.isPackaged ? ['--autostart'] : [app.getAppPath(), '--autostart'],
+      });
+    }
+  } catch {
+  }
+}
+
+function saveAndBroadcastConfig(next: CleanKeeperConfig): CleanKeeperConfig {
+  const saved = configStore.save(next);
+  applyLoginItemSetting(Boolean(saved.policy.autoStartOnLogin));
+  mainWindow?.webContents.send('ck:config', saved);
+  updateTray(guardEngine.getSnapshot());
+  return saved;
+}
+
+function buildStatusTrayIcon(status: GuardStatus): Electron.NativeImage {
+  const cached = trayIconCache.get(status);
+  if (cached) return cached;
+
+  const logoPath = path.join(__dirname, '../assets/logo.png');
+  const base = nativeImage.createFromPath(logoPath);
+  if (base.isEmpty()) return base;
+
+  const size = process.platform === 'darwin' ? 36 : 32;
+  const img = base.resize({ width: size, height: size });
+
+  if (status === 'idle') {
+    const out =
+      process.platform === 'darwin'
+        ? nativeImage.createFromBitmap(img.toBitmap(), { width: size, height: size, scaleFactor: 2 })
+        : img;
+    trayIconCache.set(status, out);
+    return out;
+  }
+
+  const actual = img.getSize();
+  const buf = Buffer.from(img.toBitmap());
+  if (buf.length < actual.width * actual.height * 4) {
+    trayIconCache.set(status, img);
+    return img;
+  }
+
+  const cx = actual.width * 0.76;
+  const cy = actual.height * 0.76;
+  const outerR = actual.width * 0.23;
+  const innerR = actual.width * 0.165;
+  const dotR = status === 'watching' ? 52 : 255;
+  const dotG = status === 'watching' ? 199 : 59;
+  const dotB = status === 'watching' ? 89 : 48;
+
+  for (let y = Math.floor(cy - outerR - 1); y < actual.height; y += 1) {
+    if (y < 0) continue;
+    for (let x = Math.floor(cx - outerR - 1); x < actual.width; x += 1) {
+      if (x < 0) continue;
+      const dist = Math.hypot(x - cx, y - cy);
+      if (dist > outerR) continue;
+      const offset = (y * actual.width + x) * 4;
+      if (dist <= innerR) {
+        buf[offset] = dotB;
+        buf[offset + 1] = dotG;
+        buf[offset + 2] = dotR;
+        buf[offset + 3] = 255;
+      } else {
+        buf[offset] = 255;
+        buf[offset + 1] = 255;
+        buf[offset + 2] = 255;
+        buf[offset + 3] = 255;
+      }
+    }
+  }
+
+  const composed = nativeImage.createFromBitmap(buf, {
+    width: actual.width,
+    height: actual.height,
+    scaleFactor: process.platform === 'darwin' ? 2 : 1,
+  });
+  trayIconCache.set(status, composed);
+  return composed;
+}
+
+function updateTray(snapshot: GuardStateSnapshot) {
+  if (!tray) return;
+  tray.setImage(buildStatusTrayIcon(snapshot.status));
+
+  const cfg = configStore.get();
+  const report = snapshot.lastReport;
+  const samples = snapshot.latencyHistory || [];
+  const lastMs = samples.length > 0 ? samples[samples.length - 1].ms : null;
+  const ipStr = report?.defaultIp || '检测中';
+  const ccStr = report?.countryCode ? ` (${report.countryCode})` : '';
+  const scoreStr = report?.defaultIp ? ` · ${report.purityScore}分` : '';
+  const latencyStr = lastMs !== null ? `${lastMs}ms` : '探测中';
+
+  const actionText =
+    cfg.policy.tripAction === 'kill_process'
+      ? '强杀进程树'
+      : cfg.policy.tripAction === 'disable_network'
+      ? '整机断网'
+      : '仅断应用网 (推荐)';
+
+  const statusText =
+    snapshot.status === 'watching'
+      ? '守护中'
+      : snapshot.status === 'tripped'
+      ? '已触发熔断'
+      : '待机中';
+
+  const statusDot =
+    snapshot.status === 'watching' ? '●' : snapshot.status === 'tripped' ? '▲' : '○';
+
+  const lockedCount = cfg.apps.filter((a) => a.region !== 'domestic' && Boolean(a.launchLocked)).length;
+  const lockSuffix =
+    lockedCount > 0
+      ? ` · 离线锁 ${lockedCount}个(${snapshot.status === 'watching' ? '已放行' : '封禁中'})`
+      : '';
+
+  tray.setToolTip(
+    `CleanKeeper · ${statusText}${scoreStr}\n出口：${ipStr}${ccStr} · ${latencyStr}\n熔断方式：${actionText}${lockSuffix}`
+  );
+
+  if (process.platform === 'darwin') {
+    const macTitle =
+      snapshot.status === 'watching'
+        ? ` 守护中${lastMs !== null ? ` · ${lastMs}ms` : ''}`
+        : snapshot.status === 'tripped'
+        ? ' 已熔断'
+        : ' 待机';
+    tray.setTitle(macTitle);
+  }
+
+  const securityLine = report?.defaultIp
+    ? `延迟 ${latencyStr} · ${report.dnsLeakWarning ? 'DNS风险' : 'DNS安全'} · ${
+        report.ipv6Status === 'leaked'
+          ? 'IPv6泄露'
+          : report.ipv6Status === 'proxied'
+          ? 'IPv6已接管'
+          : 'IPv6已隔离'
+      }`
+    : `延迟 ${latencyStr}`;
+
+  const currentTripAction: TripAction = cfg.policy.tripAction || 'firewall_block';
+  const currentMode: GuardMode = cfg.policy.mode || 'lite';
+  const isCurrentIpLocked = Boolean(
+    report?.defaultIp && cfg.policy.lockedIp.trim() === report.defaultIp
+  );
+
+  const menu = Menu.buildFromTemplate([
+    { label: `${statusDot} ${statusText} · ${ipStr}${ccStr}${scoreStr}`, enabled: false },
+    { label: securityLine, enabled: false },
+    { type: 'separator' },
+    {
+      label: '打开主界面',
+      click: () => showMainWindow(),
+    },
+    {
+      label: snapshot.status === 'watching' ? '暂停守护' : '启动守护',
+      click: async () => {
+        if (snapshot.status === 'watching') {
+          await guardEngine.stopWatching();
+        } else {
+          const nextSnap = await guardEngine.startWatching();
+          if (nextSnap.status === 'watching' && configStore.get().policy.silentOnGuard) {
+            hideToSilentBackground();
+          }
+        }
+      },
+    },
+    {
+      label: '立即网络体检',
+      click: () => {
+        void guardEngine.inspectNow(true);
+      },
+    },
+    ...(report?.defaultIp
+      ? [
+          {
+            label: isCurrentIpLocked
+              ? `锁定出口 IP (${report.defaultIp})`
+              : `锁定当前出口 IP (${report.defaultIp})`,
+            type: 'checkbox' as const,
+            checked: isCurrentIpLocked,
+            click: () => {
+              const latest = configStore.get();
+              saveAndBroadcastConfig({
+                ...latest,
+                policy: {
+                  ...latest.policy,
+                  lockedIp: isCurrentIpLocked ? '' : report.defaultIp || '',
+                },
+              });
+            },
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    {
+      label: '熔断方式',
+      submenu: [
+        {
+          label: '仅断应用网 (推荐 · 不关软件)',
+          type: 'radio',
+          checked: currentTripAction === 'firewall_block',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, tripAction: 'firewall_block' },
+            });
+          },
+        },
+        {
+          label: '强杀进程树 (免管理员权限)',
+          type: 'radio',
+          checked: currentTripAction === 'kill_process',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, tripAction: 'kill_process' },
+            });
+          },
+        },
+        {
+          label: '整机断网 (不关软件窗口)',
+          type: 'radio',
+          checked: currentTripAction === 'disable_network',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, tripAction: 'disable_network' },
+            });
+          },
+        },
+      ],
+    },
+    {
+      label: '守护模式',
+      submenu: [
+        {
+          label: '轻量模式',
+          type: 'radio',
+          checked: currentMode === 'lite',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, mode: 'lite' },
+            });
+          },
+        },
+        {
+          label: '严格模式 (防火墙硬锁)',
+          type: 'radio',
+          checked: currentMode === 'strict',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, mode: 'strict' },
+            });
+          },
+        },
+      ],
+    },
+    {
+      label: '启动守护后静默后台运行',
+      type: 'checkbox',
+      checked: Boolean(cfg.policy.silentOnGuard),
+      click: () => {
+        const latest = configStore.get();
+        saveAndBroadcastConfig({
+          ...latest,
+          policy: { ...latest.policy, silentOnGuard: !latest.policy.silentOnGuard },
+        });
+      },
+    },
+    ...(lockedCount > 0
+      ? [
+          {
+            label: `一键解除全部离线锁 (${lockedCount})`,
+            click: () => {
+              void guardEngine.unlockAllLaunchLocks((next) => saveAndBroadcastConfig(next));
+            },
+          },
+        ]
+      : []),
+    { type: 'separator' },
+    ...(snapshot.status === 'tripped'
+      ? [
+          {
+            label: '解除熔断（安全核验）',
+            click: async () => {
+              const res = await guardEngine.resetTrip(false);
+              if (!res.ok) {
+                showMainWindow();
+                if (Notification.isSupported()) {
+                  new Notification({
+                    title: '暂未解除熔断',
+                    body: res.reason || '当前网络尚未恢复安全，请在主界面查看或强制解除',
+                  }).show();
+                }
+              }
+            },
+          },
+          {
+            label: '强制解除熔断',
+            click: () => {
+              void guardEngine.resetTrip(true);
+            },
+          },
+        ]
+      : [
+          {
+            label: '紧急熔断',
+            click: () => {
+              void guardEngine.emergencyKillNow();
+            },
+          },
+        ]),
+    { type: 'separator' },
+    {
+      label: '退出 CleanKeeper',
+      click: async () => {
+        isQuitting = true;
+        await guardEngine.stopWatching();
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createWindow(startHidden = false) {
+  const { workAreaSize } = screen.getPrimaryDisplay();
+  const width = Math.max(980, Math.min(1300, workAreaSize.width - 80));
+  const height = Math.max(660, Math.min(840, workAreaSize.height - 64));
+
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    minWidth: 960,
+    minHeight: 640,
+    center: true,
+    show: !startHidden,
+    title: 'CleanKeeper',
+    icon: path.join(__dirname, '../assets/logo.png'),
+    backgroundColor: '#ffffff',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      webviewTag: true,
+    },
+  });
+  if (startHidden && process.platform === 'win32') {
+    mainWindow.setSkipTaskbar(true);
+  } else if (startHidden && process.platform === 'darwin') {
+    app.dock?.hide();
+  }
+
+  const devUrl =
+    process.env.VITE_DEV_SERVER_URL || (!app.isPackaged ? 'http://localhost:5173' : null);
+  if (devUrl && !app.isPackaged && process.env.CLEANKEEPER_USE_DIST !== '1') {
+    void mainWindow.loadURL(devUrl);
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
+  }
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting) {
+      event.preventDefault();
+      hideToSilentBackground();
+    }
+  });
+}
+
+function registerIpc() {
+  ipcMain.handle('ck:getSession', () => authStore.getSession());
+  ipcMain.handle('ck:getAuthConfig', () => getAuthClientConfig());
+  ipcMain.handle('ck:getRemoteAppConfig', () => fetchRemoteAppConfig());
+  ipcMain.handle(
+    'ck:sendVerificationCode',
+    (
+      _e,
+      email: string,
+      password: string,
+      captchaToken: string,
+      displayName?: string,
+      avatarId?: string
+    ) => authStore.sendVerificationCode(email, password, captchaToken, displayName, avatarId)
+  );
+  ipcMain.handle(
+    'ck:register',
+    (_e, email: string, password: string, code: string, displayName?: string, avatarId?: string) =>
+      authStore.register(email, password, code, displayName, avatarId)
+  );
+  ipcMain.handle('ck:login', (_e, email: string, password: string, captchaToken?: string) =>
+    authStore.login(email, password, captchaToken)
+  );
+  ipcMain.handle('ck:sendResetCode', (_e, email: string, captchaToken: string) =>
+    authStore.sendResetCode(email, captchaToken)
+  );
+  ipcMain.handle('ck:resetPassword', (_e, email: string, code: string, newPassword: string) =>
+    authStore.resetPassword(email, code, newPassword)
+  );
+  ipcMain.handle('ck:enterAsGuest', () => authStore.enterAsGuest());
+  ipcMain.handle('ck:updateProfile', (_e, displayName: string, avatarId: string) =>
+    authStore.updateProfile(displayName, avatarId)
+  );
+  ipcMain.handle('ck:logout', () => authStore.logout());
+
+  ipcMain.handle('ck:getConfig', () => configStore.get());
+  ipcMain.handle('ck:saveConfig', (_e, next: CleanKeeperConfig) => {
+    const saved = configStore.save(next);
+    applyLoginItemSetting(Boolean(saved.policy.autoStartOnLogin));
+    void guardEngine.syncLaunchLocks();
+    updateTray(guardEngine.getSnapshot());
+    return saved;
+  });
+  ipcMain.handle('ck:getState', () => guardEngine.getSnapshot());
+  ipcMain.handle('ck:inspectNow', () => guardEngine.inspectNow(true));
+  ipcMain.handle('ck:lookupCustomIp', (_e, ip: string) => lookupCustomIp(ip));
+  ipcMain.handle('ck:startWatching', async () => {
+    const snap = await guardEngine.startWatching();
+    if (snap.status === 'watching' && configStore.get().policy.silentOnGuard) {
+      hideToSilentBackground();
+    }
+    return snap;
+  });
+  ipcMain.handle('ck:stopWatching', () => guardEngine.stopWatching());
+  ipcMain.handle('ck:hideToBackground', () => {
+    hideToSilentBackground();
+  });
+  ipcMain.handle('ck:resetTrip', (_e, force?: boolean) => guardEngine.resetTrip(Boolean(force)));
+  ipcMain.handle('ck:emergencyKill', () => guardEngine.emergencyKillNow());
+  ipcMain.handle('ck:safeLaunchApp', (_e, appId: string) => guardEngine.safeLaunchApp(appId));
+  ipcMain.handle(
+    'ck:toggleAppLaunchLock',
+    (_e, appId: string, locked: boolean, executablePath?: string) =>
+      guardEngine.toggleAppLaunchLock(
+        appId,
+        Boolean(locked),
+        (next) => saveAndBroadcastConfig(next),
+        executablePath
+      )
+  );
+  ipcMain.handle('ck:unlockAllLaunchLocks', () =>
+    guardEngine.unlockAllLaunchLocks((next) => saveAndBroadcastConfig(next))
+  );
+  ipcMain.handle('ck:refreshProcesses', async () => {
+    await guardEngine.refreshProcesses();
+    return guardEngine.getSnapshot();
+  });
+  ipcMain.handle('ck:scanLocalApps', () => scanLocalApps(configStore.get().apps));
+  ipcMain.handle('ck:listInstalledApps', () => listInstalledApps());
+  ipcMain.handle('ck:getFileIcon', (_e, filePath: string) => extractFileIconDataUrl(filePath));
+  ipcMain.handle('ck:runConnectivityTest', (_e, region?: ConnectivityRegionId) =>
+    runConnectivityTest(region)
+  );
+  ipcMain.handle('ck:runPingBatch', (_e, customTarget?: string) => runPingBatch(customTarget));
+  ipcMain.handle('ck:fetchOfficialServiceStatuses', () => fetchOfficialServiceStatuses());
+  ipcMain.handle('ck:getAppMeta', () => getAppMeta());
+  ipcMain.handle('ck:checkForUpdates', () => checkForUpdates());
+  ipcMain.handle('ck:openExternal', async (_e, url: string) => {
+    if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
+      await shell.openExternal(url);
+    }
+  });
+  ipcMain.handle('ck:pickExecutable', async () => {
+    if (!mainWindow) return null;
+    const filters =
+      process.platform === 'win32'
+        ? [{ name: 'Executables', extensions: ['exe'] }]
+        : process.platform === 'darwin'
+        ? [{ name: 'Applications', extensions: ['app'] }]
+        : [];
+    const res = await dialog.showOpenDialog(mainWindow, {
+      properties: ['openFile'],
+      filters,
+    });
+    if (res.canceled || res.filePaths.length === 0) return null;
+    return res.filePaths[0];
+  });
+}
+
+if (gotSingleInstanceLock) {
+  app.whenReady().then(() => {
+  authStore = new AuthStore();
+  configStore = new ConfigStore();
+  guardEngine = new GuardEngine(() => configStore.get());
+
+  const initCfg = configStore.get();
+  const isAutoStart = process.argv.includes('--autostart');
+  const startHidden = Boolean(isAutoStart && initCfg.policy.silentOnGuard);
+
+  applyLoginItemSetting(Boolean(initCfg.policy.autoStartOnLogin));
+  createWindow(startHidden);
+  tray = new Tray(buildStatusTrayIcon('idle'));
+  if (process.platform === 'win32') {
+    tray.on('click', () => showMainWindow());
+  }
+  tray.on('double-click', () => showMainWindow());
+  updateTray(guardEngine.getSnapshot());
+
+  guardEngine.on('state', (snapshot: GuardStateSnapshot) => {
+    updateTray(snapshot);
+    mainWindow?.webContents.send('ck:state', snapshot);
+  });
+
+  guardEngine.on('tripped', (reason: string) => {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: 'CleanKeeper 已触发网络熔断',
+        body: reason,
+      }).show();
+    }
+    showMainWindow();
+  });
+
+  guardEngine.on('launch-blocked', (reason: string) => {
+    if (Notification.isSupported()) {
+      new Notification({
+        title: 'CleanKeeper 离线断网锁提醒',
+        body: reason,
+      }).show();
+    }
+  });
+
+  registerIpc();
+  void cloudSendTelemetry('app_open', authStore.getSession());
+  void guardEngine.syncLaunchLocks(true);
+  void guardEngine.inspectNow(false);
+  void guardEngine.refreshProcesses();
+
+  if (initCfg.policy.autoGuardOnStart && authStore.getSession()) {
+    setTimeout(() => {
+      void guardEngine.startWatching().then((snap) => {
+        if (snap.status === 'watching' && configStore.get().policy.silentOnGuard) {
+          hideToSilentBackground();
+        }
+      });
+    }, 800);
+  }
+
+  setTimeout(() => {
+    void listInstalledApps();
+  }, 3500);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      else showMainWindow();
+    });
+  });
+}
+
+app.on('before-quit', async () => {
+  isQuitting = true;
+  if (guardEngine) {
+    await guardEngine.stopWatching();
+  }
+});
