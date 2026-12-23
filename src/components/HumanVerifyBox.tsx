@@ -46,22 +46,21 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
   useEffect(() => {
     if (!useCloudTurnstile || !webviewRef.current) return;
     const el = webviewRef.current;
-    const onConsole = (ev: Event & { message?: string }) => {
-      const msg = ev.message || '';
-      if (msg.startsWith('__CK_TURNSTILE__:')) {
-        const token = msg.slice('__CK_TURNSTILE__:'.length).trim();
-        if (token) {
-          setStatus('verified');
-          onTokenChangeRef.current(token);
-        }
-      } else if (msg === '__CK_TURNSTILE_EXPIRED__') {
+    const onIpc = (ev: Event & { channel?: string; args?: unknown[] }) => {
+      if (ev.channel !== 'ck-turnstile') return;
+      const payload = (ev.args && ev.args[0]) as { type?: string; token?: string } | undefined;
+      if (!payload) return;
+      if (payload.type === '__CK_TURNSTILE__' && typeof payload.token === 'string' && payload.token.trim()) {
+        setStatus('verified');
+        onTokenChangeRef.current(payload.token.trim());
+      } else if (payload.type === '__CK_TURNSTILE_EXPIRED__' || payload.type === '__CK_TURNSTILE_ERROR__') {
         setStatus('idle');
         onTokenChangeRef.current(null);
       }
     };
-    el.addEventListener('console-message', onConsole as EventListener);
+    el.addEventListener('ipc-message', onIpc as EventListener);
     return () => {
-      el.removeEventListener('console-message', onConsole as EventListener);
+      el.removeEventListener('ipc-message', onIpc as EventListener);
     };
   }, [useCloudTurnstile, resetSignal]);
 
@@ -84,13 +83,14 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
   if (useCloudTurnstile && authConfig) {
     const src = `${authConfig.turnstileVerifyUrl}?sitekey=${encodeURIComponent(
       authConfig.turnstileSiteKey
-    )}`;
+    )}&action=otp_auth`;
     return (
       <div className="overflow-hidden rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] dark:border-[#3A3A3C] dark:bg-[#242426]">
         <webview
           key={resetSignal}
           ref={webviewRef as React.RefObject<never>}
           src={src}
+          preload={authConfig.verifyPreloadUrl}
           className="h-[68px] w-full"
         />
       </div>

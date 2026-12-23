@@ -14,9 +14,11 @@
     settings: '全局设置与接入台',
   };
 
+  try { localStorage.removeItem('ck_admin_token'); localStorage.removeItem('ck_admin_email'); } catch (_) {}
+
   const state = {
-    token: localStorage.getItem('ck_admin_token') || '',
-    adminEmail: localStorage.getItem('ck_admin_email') || '',
+    token: sessionStorage.getItem('ck_admin_token') || '',
+    adminEmail: sessionStorage.getItem('ck_admin_email') || '',
     tab: localStorage.getItem('ck_admin_tab') || 'overview',
     appFilter: 'all',
     selectedAppId: 'cleankeeper',
@@ -30,7 +32,7 @@
     users: { rows: [], total: 0, page: 1, q: '', status: 'all' },
     plans: [],
     licenses: { rows: [], status: 'all', q: '' },
-    orders: { rows: [], totalPaidCashCents: 0, totalCount: 0, q: '' },
+    orders: { rows: [], revenueByCurrency: {}, totalPaidCashCents: 0, refundedCount: 0, totalCount: 0, truncated: false, q: '' },
     otps: [],
     telemetry: { rows: [] },
     auditLogs: [],
@@ -54,8 +56,21 @@
   }
 
   function fmtMoney(cents, currency = 'CNY') {
-    const sym = currency === 'USD' ? '$' : '¥';
+    const sym = currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '¥';
     return sym + ((Number(cents) || 0) / 100).toFixed(2);
+  }
+
+  function fmtCurrencyMap(map) {
+    const entries = Object.entries(map || {}).filter(([, v]) => Number(v) > 0);
+    if (!entries.length) return '¥0.00';
+    return entries.map(([cur, v]) => `${cur} ${fmtMoney(v, cur)}`).join(' · ');
+  }
+
+  function makeIdemKey(prefix) {
+    if (window.crypto && typeof window.crypto.randomUUID === 'function') {
+      return `${prefix}_${window.crypto.randomUUID()}`;
+    }
+    return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   }
 
   function toast(msg, type = '') {
@@ -92,8 +107,8 @@
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
     });
     const data = await res.json().catch(() => ({ ok: false, error: '接口返回异常' }));
-    if (res.status === 401 && path !== '/admin/login') {
-      logout(true);
+    if (res.status === 401 && path !== '/admin/login' && path !== '/admin/logout') {
+      void logout(true, true);
       throw new Error(data.error || '登录已过期，请重新登录');
     }
     if (!res.ok || data.ok === false) {
@@ -169,7 +184,17 @@
     $('sidebar').classList.add('collapsed');
   }
 
-  function logout(silent = false) {
+  async function logout(silent = false, skipServer = false) {
+    const prevToken = state.token;
+    if (!skipServer && prevToken) {
+      try {
+        await fetch(API_BASE + '/admin/logout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + prevToken },
+          body: '{}',
+        });
+      } catch (_) {}
+    }
     state.token = '';
     state.adminEmail = '';
     state.dashboard = null;
@@ -178,12 +203,14 @@
     state.users = { rows: [], total: 0, page: 1, q: '', status: 'all' };
     state.plans = [];
     state.licenses = { rows: [], status: 'all', q: '' };
-    state.orders = { rows: [], totalPaidCashCents: 0, totalCount: 0, q: '' };
+    state.orders = { rows: [], revenueByCurrency: {}, totalPaidCashCents: 0, refundedCount: 0, totalCount: 0, truncated: false, q: '' };
     state.otps = [];
     state.telemetry = { rows: [] };
     state.auditLogs = [];
     state.emailDirty = false;
     state.reqSeq += 1;
+    sessionStorage.removeItem('ck_admin_token');
+    sessionStorage.removeItem('ck_admin_email');
     localStorage.removeItem('ck_admin_token');
     localStorage.removeItem('ck_admin_email');
     closeDrawer();
@@ -193,7 +220,7 @@
     $('viewRoot').innerHTML = '';
     $('appShell').classList.add('hidden');
     $('loginView').classList.remove('hidden');
-    if (!silent) toast('已安全退出控制台');
+    if (!silent) toast('已安全退出并在服务端吊销当前会话');
   }
 
   function renderAppPicker() {
@@ -219,11 +246,18 @@
 
   function buildDefaultEmailTemplate(app, purpose) {
     const isReset = purpose === 'reset';
+    const isLogin = purpose === 'login';
     const accent = isReset ? '#F59E0B' : '#3279F9';
     const safeIcon = /^https:\/\//i.test(String(app.app_icon_url || '')) ? esc(app.app_icon_url) : '';
     const iconHtml = safeIcon
       ? `<img src="${safeIcon}" width="32" height="32" alt="{{APP_NAME}}" style="display:block;margin:0 auto;border-radius:50%;" />`
       : `<span style="display:inline-block;width:14px;height:14px;border-radius:999px;background-color:${accent};"></span>`;
+    const title = isReset ? '重置你的登录密码' : isLogin ? '邮箱验证码登录' : '验证你的电子邮箱';
+    const intro = isReset
+      ? '我们收到了你在 {{APP_NAME}} 的密码重置请求，请输入下方 6 位验证码：'
+      : isLogin
+      ? '你正在通过邮箱验证码登录 {{APP_NAME}}，请在客户端输入下方 6 位数字验证码：'
+      : '欢迎加入 {{APP_NAME}}。请在桌面客户端输入下方 6 位数字验证码以完成注册：';
     return `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head>
 <body style="margin:0;padding:0;background-color:#F5F6F8;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Microsoft YaHei UI',sans-serif;color:#121317;">
@@ -241,8 +275,8 @@
               </td>
             </tr>
           </table>
-          <h1 style="margin:0 0 8px 0;font-size:20px;font-weight:600;color:#121317;">${isReset ? '重置你的登录密码' : '验证你的电子邮箱'}</h1>
-          <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#45474D;">${isReset ? '我们收到了你在 {{APP_NAME}} 的密码重置请求，请输入下方 6 位验证码：' : '欢迎加入 {{APP_NAME}}。请在桌面客户端输入下方 6 位数字验证码以完成注册：'}</p>
+          <h1 style="margin:0 0 8px 0;font-size:20px;font-weight:600;color:#121317;">${title}</h1>
+          <p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#45474D;">${intro}</p>
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:20px;">
             <tr><td align="center" style="background-color:#F8F9FC;border:1px solid #E6E8EE;border-radius:16px;padding:22px 12px;">
               <div style="font-size:11px;font-weight:600;letter-spacing:0.08em;color:#7C808B;margin-bottom:8px;">6 位安全验证码</div>
@@ -368,7 +402,7 @@
       { label: '注册用户总数', val: s.total_users || 0, sub: `今日新增 +${s.today_signups || 0}`, badge: s.today_signups > 0 ? 'b-green' : 'b-gray', spark: trend.map((x) => x.signups), color: '#16a34a' },
       { label: '24h 活跃设备', val: s.dau_24h || 0, sub: `7日活跃 ${s.wau_7d || 0}`, badge: 'b-blue', spark: trend.map((x) => x.dau), color: '#2563eb' },
       { label: '有效在期会员', val: s.paid_members || 0, sub: `不含已封禁 · 封禁 ${s.banned_users || 0}`, badge: 'b-purple', spark: null, color: '#7c3aed' },
-      { label: '现金实收总额', val: fmtMoney(s.total_revenue_cents), sub: `实付 ${s.paid_orders_count || 0} 笔 (不含赠卡)`, badge: 'b-amber', spark: trend.map((x) => x.revenue_cents), color: '#d97706' },
+      { label: '现金实收总额', val: fmtCurrencyMap(s.revenue_by_currency), sub: `实付 ${s.paid_orders_count || 0} 笔 (全量按币种汇总)`, badge: 'b-amber', spark: trend.map((x) => x.revenue_cents), color: '#d97706' },
       { label: '7 日客户端启动', val: s.opens_7d || 0, sub: `窗口设备 ${s.total_installs || 0}`, badge: 'b-gray', spark: trend.map((x) => x.opens), color: '#2563eb' },
       { label: '24h 实发验证码', val: s.otps_24h || 0, sub: `可用卡密 ${s.licenses_unused || 0}`, badge: 'b-green', spark: null, color: '#16a34a' },
     ];
@@ -748,28 +782,37 @@
           </div>
           <div style="display:flex;gap:8px">
             <button type="button" id="drToggleBan" class="btn ${u.is_banned ? 'btn-soft' : 'btn-danger'} btn-sm" style="flex:1">${u.is_banned ? '解除封禁' : '封禁并强制下线'}</button>
-            <button type="button" id="drDeleteUser" class="btn btn-danger btn-sm">永久删除</button>
           </div>
+          <div style="font-size:11.5px;color:var(--muted)">为保护账务与权益流水审计完整性，生产环境不提供物理删除用户，请使用封禁管控。</div>
         </div>
       </div>
     `, (box) => {
       box.querySelectorAll('[data-grant-type]').forEach((btn) => {
         btn.addEventListener('click', async () => {
+          if (btn.disabled) return;
           const mType = btn.dataset.grantType;
+          const mTier = btn.dataset.tier;
           let forceDowngrade = false;
           if (u.membership_type === 'lifetime' && mType !== 'lifetime') {
             if (!confirm('该用户当前是「终身会员」，确认要显式降级并取消终身权益吗？')) return;
             forceDowngrade = true;
+          } else if (u.membership_type === 'timed' && u.membership_active && mType === 'timed' && u.membership_tier !== mTier) {
+            if (!confirm(`该用户当前有效档位为「${u.membership_tier}」，确认跨档调整为「${mTier}」吗？`)) return;
+            forceDowngrade = true;
           }
+          btn.disabled = true;
+          const idem = makeIdemKey('grant');
           try {
             await api(`/admin/users/${encodeURIComponent(u.id)}/membership`, {
               method: 'POST',
+              headers: { 'X-Idempotency-Key': idem },
               body: {
                 app_id: u.app_id,
                 membership_type: mType,
-                membership_tier: btn.dataset.tier,
+                membership_tier: mTier,
                 grant_days: Number(btn.dataset.days) || 0,
                 force_downgrade: forceDowngrade,
+                idempotency_key: idem,
                 note: '管理员抽屉调整',
               },
             });
@@ -777,6 +820,7 @@
             closeDrawer();
             loadUsers(true);
           } catch (err) { toast(err.message, 'err'); }
+          finally { if (document.body.contains(btn)) btn.disabled = false; }
         });
       });
 
@@ -808,16 +852,6 @@
             body: { is_banned: !u.is_banned, ban_reason: box.querySelector('#drBanReason').value },
           });
           toast(u.is_banned ? '已解除封禁' : '已封禁账号并踢出所有活跃会话', 'ok');
-          closeDrawer();
-          loadUsers(true);
-        } catch (err) { toast(err.message, 'err'); }
-      });
-
-      box.querySelector('#drDeleteUser').addEventListener('click', async () => {
-        if (!confirm(`确定永久删除账号 ${u.email} 吗？此操作不可撤销。`)) return;
-        try {
-          await api(`/admin/users/${encodeURIComponent(u.id)}`, { method: 'DELETE' });
-          toast('账号已删除', 'ok');
           closeDrawer();
           loadUsers(true);
         } catch (err) { toast(err.message, 'err'); }
@@ -1081,6 +1115,10 @@
           <div><strong>设为「赠卡 / 福利卡」</strong><span>开启后用户兑换只加会员天数，记账实收 ¥0.00，不虚增营收</span></div>
           <label class="switch"><input name="is_gift" type="checkbox" /><span class="slider"></span></label>
         </div>
+        <div class="toggle-row">
+          <div><strong>兑换时按面值记为现金实收</strong><span>默认关闭（推荐）：售卡收款与用户兑卡解耦，避免重复计入现金营收</span></div>
+          <label class="switch"><input name="book_revenue_on_redeem" type="checkbox" /><span class="slider"></span></label>
+        </div>
         <div class="form-grid">
           <div class="field"><label>卡密前缀</label><input name="prefix" value="PRO" maxlength="6" /></div>
           <div class="field"><label>生成数量 (1~200 张)</label><input name="count" type="number" min="1" max="200" value="10" required /></div>
@@ -1103,6 +1141,9 @@
       });
       box.querySelector('#licForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = e.target.querySelector('button[type="submit"]');
+        if (btn.disabled) return;
+        btn.disabled = true;
         const fd = new FormData(e.target);
         try {
           const res = await api('/admin/licenses/generate', {
@@ -1117,6 +1158,7 @@
               duration_days: lcType.value === 'lifetime' ? 0 : Number(lcDays.value),
               price_cents: Math.round(Number(fd.get('price_yuan')) * 100),
               is_gift: Boolean(fd.get('is_gift')),
+              book_revenue_on_redeem: Boolean(fd.get('book_revenue_on_redeem')),
               count: Number(fd.get('count')),
               batch_note: fd.get('batch_note'),
             },
@@ -1137,13 +1179,14 @@
             });
             b2.querySelector('#closeCodes').addEventListener('click', closeModal);
           });
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) { toast(err.message, 'err'); if (document.body.contains(btn)) btn.disabled = false; }
       });
     });
   }
 
   function openRedeemModal(dryRun) {
     const cur = currentApp();
+    const modalIdem = dryRun ? '' : makeIdemKey('adm_rdm');
     openModal(dryRun ? '🔍 只读预演核销（不消耗卡密、不写库）' : '⚡ 管理员代客核销（真实扣卡并记审计）', `
       <form id="redeemForm" class="form-stack">
         <div class="field"><label>目标软件</label><input value="${esc(cur.app_name)} (${esc(cur.app_id)})" disabled /></div>
@@ -1155,28 +1198,33 @@
     `, (box) => {
       box.querySelector('#redeemForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = e.target.querySelector('button[type="submit"]');
+        if (btn.disabled) return;
         const fd = new FormData(e.target);
         if (!dryRun && !confirm('将真实消耗该卡密并为用户开通会员，同时记录你的管理员代办审计，确认继续？')) return;
+        btn.disabled = true;
         try {
           const data = await api(dryRun ? '/admin/licenses/preview-redeem' : '/admin/licenses/admin-redeem', {
             method: 'POST',
-            body: { app_id: cur.app_id, email: fd.get('email'), code: fd.get('code'), idempotency_key: dryRun ? '' : ('adm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8)) },
+            headers: dryRun ? {} : { 'X-Idempotency-Key': modalIdem },
+            body: { app_id: cur.app_id, email: fd.get('email'), code: fd.get('code'), idempotency_key: modalIdem },
           });
           if (dryRun) {
             box.querySelector('#redeemPreviewOut').innerHTML = `<div class="announce-preview">
               <strong>预演通过（数据库未做任何修改）</strong>
               <div style="font-size:12px;margin-top:4px;color:var(--text-2)">
-                卡密：${esc(data.code)} · ${esc(data.plan_name)} (${data.is_gift ? '赠卡 ¥0' : fmtMoney(data.cash_revenue_cents)})<br>
+                卡密：${esc(data.code_masked || data.code)} · ${esc(data.plan_name)} (${data.is_gift ? '赠卡 ¥0' : data.cash_revenue_cents > 0 ? '实收 ' + fmtMoney(data.cash_revenue_cents) : '履约不重复记现金'})<br>
                 原状态：${esc(data.before?.type)} / ${fmtDate(data.before?.expiresAt)}<br>
                 核销后：<strong>${esc(data.after?.type)}</strong> / <strong>${data.after?.type === 'lifetime' ? '永久有效' : fmtDate(data.after?.expiresAt)}</strong>
               </div>
             </div>`;
+            if (document.body.contains(btn)) btn.disabled = false;
           } else {
             closeModal();
             toast(data.message || '代客核销成功', 'ok');
             loadBilling();
           }
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) { toast(err.message, 'err'); if (document.body.contains(btn)) btn.disabled = false; }
       });
     });
   }
@@ -1186,21 +1234,24 @@
     const res = await api(`/admin/orders?app_id=${encodeURIComponent(state.appFilter)}&q=${encodeURIComponent(state.orders.q)}`);
     if (seq !== state.reqSeq || state.tab !== 'orders') return;
     state.orders.rows = res.orders || [];
+    state.orders.revenueByCurrency = res.revenue_by_currency || {};
     state.orders.totalPaidCashCents = res.total_paid_cash_cents || 0;
+    state.orders.refundedCount = res.refunded_orders_count || 0;
     state.orders.totalCount = res.total_count || 0;
+    state.orders.truncated = Boolean(res.truncated);
     renderOrders();
   }
 
   function renderOrders() {
     const rows = state.orders.rows;
-    const channelLabel = { license_key: '售卡兑换', gift_key: '赠卡兑换', manual_grant: '人工赠送', wechat: '微信收款', alipay: '支付宝', stripe: 'Stripe' };
+    const channelLabel = { license_key: '售卡入账', prepaid_key: '卡密履约', gift_key: '赠卡兑换', manual_grant: '人工赠送', wechat: '微信收款', alipay: '支付宝', stripe: 'Stripe' };
     const root = $('viewRoot');
 
     root.innerHTML = `
       <div class="section-head">
         <div>
           <h2>订单与收款流水</h2>
-          <p>严格区分实收现金与赠卡兑换，支持退款冲正会员天数与单据幂等防重</p>
+          <p>严格区分现金实收凭证与卡密履约，全量按币种数据库聚合，支持按源重算退款冲正</p>
         </div>
         <div class="head-actions">
           <button type="button" class="btn btn-soft btn-sm" id="btnExportOrders">导出对账 CSV</button>
@@ -1208,10 +1259,12 @@
         </div>
       </div>
 
+      ${state.orders.truncated ? '<div class="alert alert-err">当前列表仅展示最近 500 笔明细，上方实收与总笔数为数据库全量汇总。</div>' : ''}
+
       <div class="grid-eq-3">
-        <div class="kpi-card"><div class="kpi-top"><span>全部有效实收总额（不随搜索变化）</span></div><div class="kpi-val tnum">${fmtMoney(state.orders.totalPaidCashCents)}</div><div class="kpi-foot"><span class="badge b-green">不含赠卡与退款</span></div></div>
-        <div class="kpi-card"><div class="kpi-top"><span>总订单笔数</span></div><div class="kpi-val tnum">${state.orders.totalCount}</div><div class="kpi-foot"><span class="badge b-blue">当前展示 ${rows.length} 笔</span></div></div>
-        <div class="kpi-card"><div class="kpi-top"><span>已登记退款</span></div><div class="kpi-val tnum">${rows.filter((o) => o.status === 'refunded').length}</div><div class="kpi-foot"><span class="badge b-gray">笔</span></div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>全量现金实收（按币种分列）</span></div><div class="kpi-val tnum">${fmtCurrencyMap(state.orders.revenueByCurrency)}</div><div class="kpi-foot"><span class="badge b-green">不含赠卡、履约与已退款</span></div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>全量订单笔数</span></div><div class="kpi-val tnum">${state.orders.totalCount}</div><div class="kpi-foot"><span class="badge b-blue">当前展示 ${rows.length} 笔</span></div></div>
+        <div class="kpi-card"><div class="kpi-top"><span>已登记退款</span></div><div class="kpi-val tnum">${state.orders.refundedCount}</div><div class="kpi-foot"><span class="badge b-gray">笔</span></div></div>
       </div>
 
       <div class="card">
@@ -1280,27 +1333,32 @@
     `, (box) => {
       box.querySelector('#refundForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = e.target.querySelector('button[type="submit"]');
+        if (btn.disabled) return;
+        btn.disabled = true;
         const fd = new FormData(e.target);
         try {
-          await api(`/admin/orders/${encodeURIComponent(orderId)}/refund`, {
+          const out = await api(`/admin/orders/${encodeURIComponent(orderId)}/refund`, {
             method: 'POST',
             body: { reverse_entitlement: Boolean(fd.get('reverse_entitlement')), reason: fd.get('reason') },
           });
           closeModal();
-          toast('退款已登记并完成原子冲正', 'ok');
+          const desc = out.reversal_status === 'reversed' ? '退款已登记并完成按源冲正' : out.reversal_status === 'no_change' ? '退款已登记（原单已过期或被覆盖，其他有效权益已完整保留）' : '退款已登记';
+          toast(desc, 'ok');
           loadOrders();
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) { toast(err.message, 'err'); if (document.body.contains(btn)) btn.disabled = false; }
       });
     });
   }
 
   function openNewOrderModal() {
     const cur = currentApp();
+    const modalIdem = makeIdemKey('ord');
     openModal('人工录单并原子开通会员', `
       <form id="ordForm" class="form-stack">
         <div class="form-grid">
           <div class="field"><label>所属软件</label><select name="app_id">${state.apps.map((a) => `<option value="${esc(a.app_id)}"${cur && a.app_id === cur.app_id ? ' selected' : ''}>${esc(a.app_name)}</option>`).join('')}</select></div>
-          <div class="field"><label>收款渠道</label><select name="channel"><option value="wechat">微信线下收款</option><option value="alipay">支付宝线下收款</option><option value="manual_grant">人工赠送（¥0）</option></select></div>
+          <div class="field"><label>收款渠道</label><select name="channel"><option value="wechat">微信线下收款</option><option value="alipay">支付宝线下收款</option><option value="stripe">Stripe</option><option value="manual_grant">人工赠送（¥0）</option></select></div>
         </div>
         <div class="field"><label>已注册用户邮箱 *</label><input name="user_email" type="email" required placeholder="必须是该软件下已注册邮箱" /></div>
         <div class="form-grid">
@@ -1309,10 +1367,10 @@
         </div>
         <div class="form-grid">
           <div class="field"><label>套餐名称</label><input name="plan_name" value="年度会员" required /></div>
-          <div class="field"><label>实收金额 (元)</label><input name="amount_yuan" type="number" step="0.01" min="0" value="99" required /></div>
+          <div class="field"><label>实收金额 / 币种</label><div style="display:flex;gap:6px"><input name="amount_yuan" type="number" step="0.01" min="0" value="99" required style="flex:1" /><select name="currency" style="width:82px"><option value="CNY">CNY</option><option value="USD">USD</option></select></div></div>
         </div>
         <div class="form-grid">
-          <div class="field"><label>外部转账单号 / 凭证</label><input name="external_ref" class="mono" placeholder="如 微信单号后 8 位" /></div>
+          <div class="field"><label>外部转账单号 / 凭证（同渠道唯一防重）</label><input name="external_ref" class="mono" placeholder="如 微信单号后 8 位" /></div>
           <div class="field"><label>备注</label><input name="note" placeholder="可选" /></div>
         </div>
         <button type="submit" class="btn btn-primary btn-full">确认原子录单并开通</button>
@@ -1327,12 +1385,14 @@
       });
       box.querySelector('#ordForm').addEventListener('submit', async (e) => {
         e.preventDefault();
+        const btn = e.target.querySelector('button[type="submit"]');
+        if (btn.disabled) return;
+        btn.disabled = true;
         const fd = new FormData(e.target);
-        const idem = 'ord_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
         try {
           await api('/admin/orders', {
             method: 'POST',
-            headers: { 'X-Idempotency-Key': idem },
+            headers: { 'X-Idempotency-Key': modalIdem },
             body: {
               app_id: fd.get('app_id'),
               channel: fd.get('channel'),
@@ -1340,17 +1400,18 @@
               plan_name: fd.get('plan_name'),
               plan_code: ordType.value === 'lifetime' ? 'lifetime' : 'pro',
               entitlement_type: ordType.value,
+              currency: fd.get('currency') || 'CNY',
               amount_cents: Math.round(Number(fd.get('amount_yuan')) * 100),
               grant_days: ordType.value === 'lifetime' ? 0 : Number(ordDays.value),
               external_ref: fd.get('external_ref'),
               note: fd.get('note'),
-              idempotency_key: idem,
+              idempotency_key: modalIdem,
             },
           });
           closeModal();
           toast('录单成功，用户会员已在同一事务内延长', 'ok');
           loadOrders();
-        } catch (err) { toast(err.message, 'err'); }
+        } catch (err) { toast(err.message, 'err'); if (document.body.contains(btn)) btn.disabled = false; }
       });
     });
   }
@@ -1395,7 +1456,7 @@
           <div><h3>编辑「${esc(app.app_name)}」配置与版本发布</h3><p>保存后官网与桌面端「检查更新」优先以此版本清单为准</p></div>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
             <button type="button" id="btnSyncGh" class="btn btn-soft btn-sm">⚡ 从 GitHub 同步最新版</button>
-            ${app.app_id !== 'cleankeeper' ? `<button type="button" id="btnArchiveApp" class="btn btn-soft btn-sm">${app.is_archived ? '取消归档' : '归档此应用'}</button><button type="button" id="btnDelApp" class="btn btn-danger btn-sm">删除空应用</button>` : ''}
+            ${app.app_id !== 'cleankeeper' ? `<button type="button" id="btnArchiveApp" class="btn btn-soft btn-sm">${app.is_archived ? '取消归档' : '归档此应用'}</button>` : ''}
           </div>
         </div>
         <div class="card-body">
@@ -1451,21 +1512,6 @@
           await api(`/admin/apps/${encodeURIComponent(app.app_id)}`, { method: 'PUT', body: { is_archived: !app.is_archived } });
           await loadDashboard();
           toast(app.is_archived ? '已取消归档' : '已安全归档（保留全部用户与订单数据）', 'ok');
-          renderApps();
-        } catch (err) { toast(err.message, 'err'); }
-      });
-    }
-
-    if (app && $('btnDelApp')) {
-      $('btnDelApp').addEventListener('click', async () => {
-        const typed = prompt(`物理删除将永久清除该应用配置（若已有用户或订单会被服务端拦截）。请输入应用 ID「${app.app_id}」确认：`);
-        if (typed !== app.app_id) return;
-        try {
-          await api(`/admin/apps/${encodeURIComponent(app.app_id)}`, { method: 'DELETE' });
-          state.selectedAppId = 'cleankeeper';
-          state.appFilter = 'all';
-          await loadDashboard();
-          toast('空应用已删除', 'ok');
           renderApps();
         } catch (err) { toast(err.message, 'err'); }
       });
@@ -1530,8 +1576,13 @@
     if (!app) return renderEmptyNoApps();
     state.emailDirty = false;
     const isReset = state.emailPurpose === 'reset';
-    const curSubject = isReset ? (app.reset_subject || `[${app.app_name}] 重置登录密码验证`) : (app.signup_subject || `[${app.app_name}] 邮箱安全验证`);
-    const curHtml = (isReset ? app.reset_html : app.signup_html) || buildDefaultEmailTemplate(app, state.emailPurpose);
+    const isLogin = state.emailPurpose === 'login';
+    const curSubject = isReset
+      ? (app.reset_subject || `[${app.app_name}] 重置登录密码验证`)
+      : isLogin
+      ? (app.login_subject || `[${app.app_name}] 邮箱登录安全验证`)
+      : (app.signup_subject || `[${app.app_name}] 邮箱安全验证`);
+    const curHtml = (isReset ? app.reset_html : isLogin ? app.login_html : app.signup_html) || buildDefaultEmailTemplate(app, state.emailPurpose);
     const root = $('viewRoot');
 
     root.innerHTML = `
@@ -1566,8 +1617,9 @@
       <div class="card">
         <div class="card-head">
           <div class="filter-pills" id="emPurposePills">
-            <button type="button" class="fpill${!isReset ? ' active' : ''}" data-p="signup">注册验证码模板</button>
-            <button type="button" class="fpill${isReset ? ' active' : ''}" data-p="reset">重置密码模板</button>
+            <button type="button" class="fpill${state.emailPurpose === 'signup' ? ' active' : ''}" data-p="signup">注册验证码模板</button>
+            <button type="button" class="fpill${state.emailPurpose === 'login' ? ' active' : ''}" data-p="login">验证码登录模板</button>
+            <button type="button" class="fpill${state.emailPurpose === 'reset' ? ' active' : ''}" data-p="reset">重置密码模板</button>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <div class="seg" id="emDevSeg">
@@ -1659,6 +1711,7 @@
         resend_api_key: $('emResendKey').value.trim(),
       };
       if (isReset) { payload.reset_subject = $('emSubject').value; payload.reset_html = $('emHtml').value; }
+      else if (isLogin) { payload.login_subject = $('emSubject').value; payload.login_html = $('emHtml').value; }
       else { payload.signup_subject = $('emSubject').value; payload.signup_html = $('emHtml').value; }
       try {
         await api(`/admin/apps/${encodeURIComponent(app.app_id)}`, { method: 'PUT', body: payload });
@@ -2038,7 +2091,7 @@
       try {
         await api('/admin/change-password', { method: 'POST', body: { old_password: $('pwOld').value, new_password: $('pwNew').value } });
         toast('密码已更新，所有旧会话已失效，请用新密码重新登录', 'ok');
-        logout(true);
+        void logout(true, true);
       } catch (err) { toast(err.message, 'err'); }
     });
 
@@ -2047,7 +2100,7 @@
       try {
         await api('/admin/logout-all', { method: 'POST' });
         toast('所有管理员令牌已吊销', 'ok');
-        logout(true);
+        void logout(true, true);
       } catch (err) { toast(err.message, 'err'); }
     });
 
@@ -2146,7 +2199,7 @@
   $('btnMobileMenu').addEventListener('click', () => $('sidebar').classList.toggle('mobile-open'));
   $('btnTheme').addEventListener('click', () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark'));
   $('btnRefresh').addEventListener('click', async () => { await loadDashboard(); await refreshCurrentView(); toast('数据已刷新', 'ok'); });
-  $('btnLogout').addEventListener('click', () => logout(false));
+  $('btnLogout').addEventListener('click', () => { void logout(false, false); });
   $('btnAddAppQuick').addEventListener('click', openCreateAppModal);
 
   $('globalAppSelect').addEventListener('change', async (e) => {
@@ -2191,8 +2244,8 @@
       });
       state.token = res.token;
       state.adminEmail = res.email;
-      localStorage.setItem('ck_admin_token', res.token);
-      localStorage.setItem('ck_admin_email', res.email);
+      sessionStorage.setItem('ck_admin_token', res.token);
+      sessionStorage.setItem('ck_admin_email', res.email);
       $('loginPass').value = '';
       await enterConsole();
     } catch (err) {
@@ -2204,6 +2257,6 @@
   });
 
   if (state.token) {
-    enterConsole().catch(() => logout(true));
+    enterConsole().catch(() => { void logout(true, true); });
   }
 })();

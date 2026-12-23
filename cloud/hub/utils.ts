@@ -14,16 +14,43 @@ const DISPOSABLE_DOMAINS = new Set([
 export const RESERVED_APP_IDS = new Set(['all', 'admin', 'api', 'hub', 'system', 'global', 'root', 'auth']);
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+const HUB_PROXY_SECRET = (Deno.env.get('HUB_PROXY_SECRET') || '').trim();
+const ALLOWED_ADMIN_ORIGINS = new Set(
+  (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+);
+const ALLOWED_TURNSTILE_HOSTS = new Set(
+  (Deno.env.get('ALLOWED_TURNSTILE_HOSTS') || 'cleankeeper-hub.cleankeeper-wx.workers.dev')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean)
+);
 
-export function jsonRes(data: unknown, status = 200, noStore = true) {
+export function jsonRes(data: unknown, status = 200, noStore = true, corsOrigin = '*') {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Origin': corsOrigin,
     'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Idempotency-Key',
   };
+  if (corsOrigin !== '*') headers['Vary'] = 'Origin';
   if (noStore) headers['Cache-Control'] = 'no-store, no-cache, must-revalidate';
   return new Response(JSON.stringify(data), { status, headers });
+}
+
+export function resolveCorsOrigin(request: Request, isAdminRoute: boolean): string {
+  if (!isAdminRoute) return '*';
+  const reqOrigin = (request.headers.get('Origin') || '').trim();
+  if (reqOrigin && ALLOWED_ADMIN_ORIGINS.has(reqOrigin)) return reqOrigin;
+  return Array.from(ALLOWED_ADMIN_ORIGINS)[0] || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev';
+}
+
+export function verifyProxyOrigin(request: Request): boolean {
+  if (!HUB_PROXY_SECRET) return true;
+  const provided = request.headers.get('X-CK-Proxy-Secret') || '';
+  return timingSafeEq(provided, HUB_PROXY_SECRET);
 }
 
 export function escHtml(s: unknown): string {
@@ -43,8 +70,18 @@ export function isDisposableEmail(email: string): boolean {
 }
 
 export function getClientIp(request: Request): string {
-  const ip = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Client-IP') || request.headers.get('x-forwarded-for') || '';
+  const ip =
+    request.headers.get('X-CK-Client-IP') ||
+    request.headers.get('CF-Connecting-IP') ||
+    request.headers.get('x-forwarded-for') ||
+    '';
   return ip.split(',')[0].trim().slice(0, 64);
+}
+
+export function maskLicenseCode(code: string): string {
+  const s = String(code || '').trim();
+  if (s.length <= 8) return '****';
+  return s.slice(0, 4) + '****' + s.slice(-4);
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -78,7 +115,7 @@ export function computeEffectiveMembership(user: any) {
   const exp = user?.membership_expires_at ? String(user.membership_expires_at) : null;
   if (type === 'lifetime') return { tier: 'lifetime', type: 'lifetime', active: true, expiresAt: null };
   if (type === 'timed' && exp && new Date(exp).getTime() > Date.now()) {
-    return { tier: tier && tier !== 'free' ? tier : 'pro', type: 'timed', active: true, expiresAt: exp };
+    return { tier: tier && tier !== 'free' && tier !== 'lifetime' ? tier : 'pro', type: 'timed', active: true, expiresAt: exp };
   }
   return { tier: 'free', type: 'free', active: false, expiresAt: exp };
 }
@@ -107,12 +144,46 @@ export function safeUserRow(u: any) {
 
 export function safeAppRow(a: any, settings?: any) {
   if (!a) return null;
-  const { resend_api_key, ...rest } = a;
+  const customKey = String(a.resend_api_key || '').trim();
+  const defaultKey = String(settings?.default_resend_api_key || '').trim();
+  const senderEmail = String(a.sender_email || '').trim();
+  const defaultSender = String(settings?.default_sender_email || '').trim();
   return {
-    ...rest,
-    email_ready: Boolean((resend_api_key || settings?.default_resend_api_key) && (a.sender_email || settings?.default_sender_email)),
-    resend_api_key_masked: resend_api_key ? '已独立配置 (***' + String(resend_api_key).slice(-4) + ')' : '',
-    has_custom_resend_key: Boolean(resend_api_key),
+    app_id: a.app_id,
+    app_name: a.app_name || '',
+    brand_subtitle: a.brand_subtitle || '',
+    app_icon_url: a.app_icon_url || '',
+    github_repo: a.github_repo || '',
+    is_archived: Boolean(a.is_archived),
+    billing_enabled: Boolean(a.billing_enabled),
+    billing_currency: a.billing_currency || 'CNY',
+    sender_name: a.sender_name || '',
+    sender_email: senderEmail,
+    signup_subject: a.signup_subject || '',
+    signup_html: a.signup_html || '',
+    login_subject: a.login_subject || '',
+    login_html: a.login_html || '',
+    reset_subject: a.reset_subject || '',
+    reset_html: a.reset_html || '',
+    otp_cooldown_sec: Number(a.otp_cooldown_sec) || 60,
+    otp_hourly_limit: Number(a.otp_hourly_limit) || 5,
+    turnstile_enabled: Boolean(a.turnstile_enabled),
+    allow_disposable_email: Boolean(a.allow_disposable_email),
+    latest_version: a.latest_version || '1.0.0',
+    win_download_url: a.win_download_url || '',
+    mac_download_url: a.mac_download_url || '',
+    release_notes: a.release_notes || '',
+    community_title: a.community_title || '',
+    community_slogan: a.community_slogan || '',
+    community_qr_url: a.community_qr_url || '',
+    announcement_enabled: Boolean(a.announcement_enabled),
+    announcement_title: a.announcement_title || '',
+    announcement_body: a.announcement_body || '',
+    created_at: a.created_at,
+    updated_at: a.updated_at,
+    email_ready: Boolean((customKey || defaultKey) && (senderEmail || defaultSender)),
+    resend_api_key_masked: customKey ? '已独立配置 (***' + customKey.slice(-4) + ')' : '',
+    has_custom_resend_key: Boolean(customKey),
   };
 }
 
@@ -143,13 +214,14 @@ function b64urlEncode(str: string): string {
   return btoa(str).replace(/=+$/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-export async function signAdminJwt(email: string, tokenVersion: number, secret: string): Promise<string> {
+export async function signAdminJwt(email: string, tokenVersion: number, secret: string, jti: string): Promise<string> {
   const header = b64urlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const nowSec = Math.floor(Date.now() / 1000);
   const payload = b64urlEncode(JSON.stringify({
     email: email.toLowerCase(),
     purpose: 'admin',
     ver: Number(tokenVersion) || 1,
+    jti,
     iat: nowSec,
     exp: nowSec + 43200,
   }));
@@ -159,28 +231,78 @@ export async function signAdminJwt(email: string, tokenVersion: number, secret: 
   return `${header}.${payload}.${b64urlEncode(String.fromCharCode(...new Uint8Array(sigBuf)))}`;
 }
 
-export async function verifyAdminJwt(token: string, settings: any): Promise<string | null> {
+export async function createAdminSession(email: string, tokenVersion: number, secret: string, remoteIp = '') {
+  const sessionId = crypto.randomUUID();
+  const token = await signAdminJwt(email, tokenVersion, secret, sessionId);
+  const tokenHash = await sha256Hex(token);
+  const expiresAt = new Date(Date.now() + 43200_000).toISOString();
+  const res = await sbFetch('admin_sessions', {
+    method: 'POST',
+    body: {
+      id: sessionId,
+      admin_email: email.toLowerCase(),
+      token_hash: tokenHash,
+      token_version: Number(tokenVersion) || 1,
+      remote_ip: String(remoteIp || '').slice(0, 64),
+      expires_at: expiresAt,
+    },
+  });
+  if (!res.ok) return null;
+  return { token, sessionId, expiresAt };
+}
+
+export async function verifyAdminSession(token: string, settings: any): Promise<
+  { ok: true; email: string; sessionId: string } | { ok: false; status: number; error: string }
+> {
   const secret = String(settings?.admin_jwt_secret || '');
-  if (!token || !secret) return null;
+  if (!token || !secret) return { ok: false, status: 401, error: '管理员登录已失效，请重新登录' };
   const parts = token.split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return { ok: false, status: 401, error: '管理员登录已失效，请重新登录' };
+  let payload: any;
   try {
     const hdr = JSON.parse(atob(parts[0].replace(/-/g, '+').replace(/_/g, '/')));
-    if (hdr.alg !== 'HS256' || hdr.typ !== 'JWT') return null;
+    if (hdr.alg !== 'HS256' || hdr.typ !== 'JWT') return { ok: false, status: 401, error: '管理员令牌格式无效' };
     const enc = new TextEncoder();
     const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(`${parts[0]}.${parts[1]}`));
     const expected = b64urlEncode(String.fromCharCode(...new Uint8Array(sigBuf)));
-    if (!timingSafeEq(expected, parts[2])) return null;
-    const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-    if (payload.purpose !== 'admin') return null;
-    if (typeof payload.exp !== 'number' || payload.exp < Math.floor(Date.now() / 1000)) return null;
-    if (Number(payload.ver) !== (Number(settings.admin_token_version) || 1)) return null;
-    if (String(payload.email || '').toLowerCase() !== String(settings.admin_email || '').toLowerCase()) return null;
-    return String(payload.email).toLowerCase();
+    if (!timingSafeEq(expected, parts[2])) return { ok: false, status: 401, error: '管理员签名验证失败' };
+    payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
   } catch {
-    return null;
+    return { ok: false, status: 401, error: '管理员令牌解析失败' };
   }
+  const jti = String(payload?.jti || '').trim();
+  const email = String(payload?.email || '').toLowerCase();
+  if (
+    payload.purpose !== 'admin' ||
+    !jti ||
+    typeof payload.exp !== 'number' ||
+    payload.exp < Math.floor(Date.now() / 1000) ||
+    Number(payload.ver) !== (Number(settings.admin_token_version) || 1) ||
+    email !== String(settings.admin_email || '').toLowerCase()
+  ) {
+    return { ok: false, status: 401, error: '管理员登录已过期或已吊销，请重新登录' };
+  }
+
+  const sRes = await sbFetch(`admin_sessions?id=eq.${encodeURIComponent(jti)}&limit=1`);
+  if (!sRes.ok) return { ok: false, status: 503, error: '管理员会话校验服务暂不可用' };
+  const row = Array.isArray(sRes.data) ? sRes.data[0] : null;
+  const tokenHash = await sha256Hex(token);
+  if (
+    !row ||
+    row.revoked_at ||
+    new Date(row.expires_at).getTime() <= Date.now() ||
+    Number(row.token_version) !== (Number(settings.admin_token_version) || 1) ||
+    !timingSafeEq(String(row.token_hash || ''), tokenHash)
+  ) {
+    return { ok: false, status: 401, error: '当前管理员会话已退出或失效，请重新登录' };
+  }
+  sbFetch(`admin_sessions?id=eq.${encodeURIComponent(row.id)}`, {
+    method: 'PATCH',
+    body: { last_seen_at: new Date().toISOString() },
+    prefer: 'return=minimal',
+  }).catch(() => {});
+  return { ok: true, email, sessionId: row.id };
 }
 
 export async function sbFetch(pathWithQuery: string, options: { method?: string; body?: unknown; prefer?: string } = {}) {
@@ -216,6 +338,28 @@ export async function sbRpc(fnName: string, params: Record<string, unknown>) {
   return { ok: res.ok, status: res.status, data };
 }
 
+export async function requireRateLimit(
+  scope: string,
+  bucketKey: string,
+  windowSec: number,
+  maxHits: number,
+  limitErrorMsg: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const rl = await sbRpc('rpc_check_rate_limit', {
+    p_scope: scope,
+    p_bucket_key: bucketKey,
+    p_window_sec: windowSec,
+    p_max_hits: maxHits,
+  });
+  if (!rl.ok || !rl.data || typeof rl.data.ok !== 'boolean') {
+    return { ok: false, status: 503, error: '频控服务暂不可用，请稍后重试' };
+  }
+  if (rl.data.ok !== true) {
+    return { ok: false, status: 429, error: limitErrorMsg };
+  }
+  return { ok: true };
+}
+
 export async function createUserSession(user: any, deviceId = '', platform = '') {
   const rawToken = `ck_u_${randomHex(32)}`;
   const tokenHash = await sha256Hex(rawToken);
@@ -236,13 +380,6 @@ export async function createUserSession(user: any, deviceId = '', platform = '')
   return { token: rawToken, expiresAt };
 }
 
-export async function revokeAllUserSessions(userId: string) {
-  await sbFetch(`user_sessions?user_id=eq.${encodeURIComponent(userId)}&revoked_at=is.null`, {
-    method: 'PATCH',
-    body: { revoked_at: new Date().toISOString() },
-  });
-}
-
 export async function resolveUserSession(request: Request, expectedAppId?: string) {
   const auth = request.headers.get('Authorization') || '';
   const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
@@ -257,8 +394,13 @@ export async function resolveUserSession(request: Request, expectedAppId?: strin
   if (expectedAppId && sess.app_id !== expectedAppId) {
     return { ok: false as const, status: 403, error: '会话与目标应用不匹配' };
   }
-  const uRes = await sbFetch(`app_users?id=eq.${encodeURIComponent(sess.user_id)}&app_id=eq.${encodeURIComponent(sess.app_id)}&limit=1`);
-  if (!uRes.ok) return { ok: false as const, status: 503, error: '账号校验服务暂不可用' };
+  const [uRes, aRes] = await Promise.all([
+    sbFetch(`app_users?id=eq.${encodeURIComponent(sess.user_id)}&app_id=eq.${encodeURIComponent(sess.app_id)}&limit=1`),
+    sbFetch(`app_configs?app_id=eq.${encodeURIComponent(sess.app_id)}&select=app_id,is_archived&limit=1`),
+  ]);
+  if (!uRes.ok || !aRes.ok) return { ok: false as const, status: 503, error: '账号校验服务暂不可用' };
+  const appCfg = Array.isArray(aRes.data) ? aRes.data[0] : null;
+  if (!appCfg || appCfg.is_archived) return { ok: false as const, status: 403, error: '该应用已归档停用' };
   const user = Array.isArray(uRes.data) ? uRes.data[0] : null;
   if (!user) return { ok: false as const, status: 401, error: '账号不存在' };
   if (user.is_banned) return { ok: false as const, status: 403, error: '该账号已被管理员停用' };
@@ -296,7 +438,13 @@ export async function loadAppConfig(appId: string): Promise<any | null> {
   return res.ok && Array.isArray(res.data) && res.data.length > 0 ? res.data[0] : null;
 }
 
-export async function verifyHumanCaptcha(settings: any, appCfg: any, token: string, remoteIp: string): Promise<{ ok: boolean; status?: number; error?: string }> {
+export async function verifyHumanCaptcha(
+  settings: any,
+  appCfg: any,
+  token: string,
+  remoteIp: string,
+  expectedAction = 'otp_auth'
+): Promise<{ ok: boolean; status?: number; error?: string }> {
   if (!appCfg.turnstile_enabled) return { ok: true };
   const secret = String(settings?.turnstile_secret_key || '').trim();
   if (!secret) return { ok: false, status: 503, error: '人机验证服务未配置完成，已暂停发送' };
@@ -315,6 +463,12 @@ export async function verifyHumanCaptcha(settings: any, appCfg: any, token: stri
     if (!res.ok) return { ok: false, status: 502, error: '人机验证服务响应异常，请重试' };
     const out = await res.json();
     if (!out || out.success !== true) return { ok: false, status: 400, error: '人机验证未通过或已过期，请重新验证' };
+    if (out.hostname && ALLOWED_TURNSTILE_HOSTS.size > 0 && !ALLOWED_TURNSTILE_HOSTS.has(String(out.hostname).toLowerCase())) {
+      return { ok: false, status: 400, error: '人机验证来源站点不匹配' };
+    }
+    if (out.action && expectedAction && String(out.action) !== expectedAction) {
+      return { ok: false, status: 400, error: '人机验证场景不匹配，请重试' };
+    }
     return { ok: true };
   } catch {
     return { ok: false, status: 504, error: '人机验证超时，请检查网络后重试' };
@@ -348,11 +502,20 @@ export function buildDefaultEmailHtml(appCfg: any, purpose: 'signup' | 'reset' |
   return `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /></head><body style="margin:0;padding:0;background-color:#F5F6F8;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','PingFang SC','Microsoft YaHei UI',sans-serif;color:#121317;"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#F5F6F8;padding:28px 12px;"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:480px;background-color:#FFFFFF;border-radius:20px;border:1px solid #E6E8EE;overflow:hidden;"><tr><td style="height:4px;background-color:${accent};background-image:linear-gradient(90deg,#4285F4 0%,#34C759 35%,#FBBC05 70%,#EA4335 100%);font-size:0;line-height:0;">&nbsp;</td></tr><tr><td style="padding:30px 26px 24px 26px;"><table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:22px;"><tr><td style="width:42px;height:42px;border-radius:12px;background-color:#FFFFFF;border:1px solid #E8EAF0;text-align:center;vertical-align:middle;">${iconHtml}</td><td style="padding-left:12px;"><div style="font-size:16px;font-weight:700;color:#121317;">${appName}</div><div style="font-size:12px;color:#7C808B;margin-top:2px;">${subtitle}</div></td></tr></table><h1 style="margin:0 0 8px 0;font-size:20px;font-weight:600;color:#121317;">${title}</h1><p style="margin:0 0 22px 0;font-size:14px;line-height:1.65;color:#45474D;">${intro}</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-bottom:20px;"><tr><td align="center" style="background-color:#F8F9FC;border:1px solid #E6E8EE;border-radius:16px;padding:22px 12px;"><div style="font-size:11px;font-weight:600;letter-spacing:0.08em;color:#7C808B;margin-bottom:8px;">6 位安全验证码</div><div style="font-family:'SF Mono',Consolas,Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:6px;color:#121317;padding-left:6px;">${escHtml(code)}</div><div style="font-size:12px;color:#86868B;margin-top:8px;">有效期 10 分钟 · 单次有效</div></td></tr></table><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:${noteBg};border:1px solid ${noteBorder};border-radius:12px;"><tr><td style="padding:12px 14px;font-size:12.5px;line-height:1.6;color:${noteColor};">${noteText}</td></tr></table></td></tr><tr><td style="background-color:#FAFBFD;border-top:1px solid #ECEEF3;padding:16px 26px;text-align:center;"><div style="font-size:12px;font-weight:500;color:#45474D;">${slogan}</div><div style="font-size:11px;color:#9CA3AF;margin-top:4px;">本邮件由系统自动发送，请勿直接回复</div></td></tr></table></td></tr></table></body></html>`;
 }
 
-export async function sendBrandedEmail(settings: any, appCfg: any, toEmail: string, purpose: 'signup' | 'reset' | 'login', code: string, overrides?: { subject?: string; html?: string }) {
+export async function sendBrandedEmail(
+  settings: any,
+  appCfg: any,
+  toEmail: string,
+  purpose: 'signup' | 'reset' | 'login',
+  code: string,
+  overrides?: { subject?: string; html?: string }
+): Promise<{ ok: true; messageId: string } | { ok: false; outcome: 'rejected' | 'unknown'; error: string }> {
   const apiKey = String(appCfg.resend_api_key || settings?.default_resend_api_key || '').trim();
   const fromEmail = String(appCfg.sender_email || settings?.default_sender_email || '').trim();
   const fromName = String(appCfg.sender_name || appCfg.app_name || 'CleanKeeper').trim();
-  if (!apiKey || !fromEmail) return { ok: false, error: '当前应用及全局均未配置发件邮箱或 Resend API Key' };
+  if (!apiKey || !fromEmail) {
+    return { ok: false, outcome: 'rejected', error: '当前应用及全局均未配置发件邮箱或 Resend API Key' };
+  }
 
   const defaultSubject = purpose === 'reset'
     ? `[${appCfg.app_name}] 重置登录密码验证`
@@ -363,12 +526,20 @@ export async function sendBrandedEmail(settings: any, appCfg: any, toEmail: stri
     ? overrides.subject.trim()
     : purpose === 'reset'
     ? appCfg.reset_subject || defaultSubject
+    : purpose === 'login'
+    ? appCfg.login_subject || defaultSubject
     : appCfg.signup_subject || defaultSubject;
   const subject = rawSubject
     .replace(/\{\{\s*(CODE|\.Token)\s*\}\}/g, () => code)
     .replace(/\{\{\s*APP_NAME\s*\}\}/g, () => String(appCfg.app_name || ''));
 
-  const customHtml = overrides?.html !== undefined ? overrides.html : purpose === 'reset' ? appCfg.reset_html : appCfg.signup_html;
+  const customHtml = overrides?.html !== undefined
+    ? overrides.html
+    : purpose === 'reset'
+    ? appCfg.reset_html
+    : purpose === 'login'
+    ? appCfg.login_html
+    : appCfg.signup_html;
   const html = customHtml && String(customHtml).trim()
     ? String(customHtml)
         .replace(/\{\{\s*(CODE|\.Token)\s*\}\}/g, () => escHtml(code))
@@ -379,7 +550,7 @@ export async function sendBrandedEmail(settings: any, appCfg: any, toEmail: stri
 
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 10000);
+    const timer = setTimeout(() => ctrl.abort(), 8000);
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
@@ -387,11 +558,14 @@ export async function sendBrandedEmail(settings: any, appCfg: any, toEmail: stri
       signal: ctrl.signal,
     });
     clearTimeout(timer);
-    if (!res.ok) return { ok: false, error: `发信服务暂时不可用 (${res.status})，请稍后重试` };
+    if (!res.ok) {
+      const outcome = res.status >= 400 && res.status < 500 ? 'rejected' : 'unknown';
+      return { ok: false, outcome, error: `发信服务暂时不可用 (${res.status})，请稍后重试` };
+    }
     const out = await res.json().catch(() => ({}));
     return { ok: true, messageId: String(out?.id || '') };
   } catch {
-    return { ok: false, error: '发信请求超时，请稍后重试' };
+    return { ok: false, outcome: 'unknown', error: '发信请求超时，若稍后收到邮件仍可直接使用，请勿重复频繁点击' };
   }
 }
 

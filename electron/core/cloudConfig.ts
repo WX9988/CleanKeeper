@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { pathToFileURL } from 'url';
 import { app } from 'electron';
 import {
   AuthClientConfig,
@@ -67,10 +68,12 @@ export function getAuthClientConfig(): AuthClientConfig {
   const verifyUrl =
     CLOUD_CONFIG.turnstileVerifyUrl.trim() ||
     (CLOUD_CONFIG.hubUrl ? `${CLOUD_CONFIG.hubUrl}/verify/` : '');
+  const verifyPreloadPath = path.join(__dirname, '../verifyPreload.js');
   return {
     cloudEnabled: isCloudAuthConfigured(),
     turnstileSiteKey: siteKey,
     turnstileVerifyUrl: verifyUrl,
+    verifyPreloadUrl: fs.existsSync(verifyPreloadPath) ? pathToFileURL(verifyPreloadPath).href : undefined,
   };
 }
 
@@ -97,7 +100,7 @@ async function hubRequest<T = Record<string, any>>(
   bearerToken?: string
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 9000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
@@ -177,6 +180,11 @@ export async function fetchRemoteAppConfig(forceRefresh = false): Promise<Remote
 
   cachedRemoteConfig = {
     appId: String(c.app_id || CLOUD_CONFIG.appId),
+    appName: typeof c.app_name === 'string' ? c.app_name : undefined,
+    billingEnabled: Boolean(c.billing_enabled),
+    turnstileEnabled: Boolean(c.turnstile_enabled),
+    otpCooldownSec: Number(c.otp_cooldown_sec) || 60,
+    otpTtlSec: Number(c.otp_ttl_sec) || 600,
     latestVersion: String(c.latest_version || '1.0.0'),
     winDownloadUrl: String(c.win_download_url || ''),
     macDownloadUrl: String(c.mac_download_url || ''),
@@ -202,6 +210,7 @@ export async function cloudSendSignupOtp(
     const res = await hubRequest('/api/auth/send-otp', {
       app_id: CLOUD_CONFIG.appId,
       email,
+      purpose: 'signup',
       captcha_token: captchaToken,
     });
     if (!res.ok || !res.data?.ok) {
@@ -279,6 +288,7 @@ export async function cloudVerifySignupOtp(
       ok: true,
       session: res.data.session as UserSession,
       sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+      sessionExpiresAt: typeof res.data.sessionExpiresAt === 'string' ? res.data.sessionExpiresAt : undefined,
     };
   }
 
@@ -317,9 +327,10 @@ export async function cloudSendResetOtp(
   captchaToken: string
 ): Promise<SendOtpResult> {
   if (isHubConfigured()) {
-    const res = await hubRequest('/api/auth/send-reset-otp', {
+    const res = await hubRequest('/api/auth/send-otp', {
       app_id: CLOUD_CONFIG.appId,
       email,
+      purpose: 'reset',
       captcha_token: captchaToken,
     });
     if (!res.ok || !res.data?.ok) {
@@ -375,6 +386,7 @@ export async function cloudVerifyResetPassword(
       ok: true,
       session: res.data.session as UserSession,
       sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+      sessionExpiresAt: typeof res.data.sessionExpiresAt === 'string' ? res.data.sessionExpiresAt : undefined,
     };
   }
 
@@ -440,6 +452,7 @@ export async function cloudLoginPassword(
       ok: true,
       session: res.data.session as UserSession,
       sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+      sessionExpiresAt: typeof res.data.sessionExpiresAt === 'string' ? res.data.sessionExpiresAt : undefined,
     };
   }
 
@@ -477,24 +490,27 @@ export async function cloudLoginPassword(
 
 export async function cloudVerifySession(
   token: string
-): Promise<{ valid: boolean; revoked?: boolean; session?: UserSession }> {
-  if (!isHubConfigured() || !token) return { valid: true };
+): Promise<{ status: 'valid' | 'revoked' | 'unreachable'; session?: UserSession }> {
+  if (!isHubConfigured()) return { status: 'valid' };
+  if (!token) return { status: 'revoked' };
   const res = await hubRequest<{ ok?: boolean; session?: UserSession }>(
     `/api/auth/me?app_id=${encodeURIComponent(CLOUD_CONFIG.appId)}`,
     undefined,
     'GET',
     token
   );
-  if (res.status === 401 || res.status === 403) return { valid: false, revoked: true };
-  if (res.ok && res.data?.ok && res.data.session) return { valid: true, session: res.data.session };
-  return { valid: true };
+  if (res.status === 401 || res.status === 403) return { status: 'revoked' };
+  if (res.ok && res.data?.ok && res.data.session) return { status: 'valid', session: res.data.session };
+  return { status: 'unreachable' };
 }
 
-export async function cloudLogoutSession(token: string): Promise<void> {
-  if (!isHubConfigured() || !token) return;
+export async function cloudLogoutSession(token: string): Promise<boolean> {
+  if (!isHubConfigured() || !token) return true;
   try {
-    await hubRequest('/api/auth/logout', {}, 'POST', token);
+    const res = await hubRequest<{ ok?: boolean; cloudRevoked?: boolean }>('/api/auth/logout', {}, 'POST', token);
+    return Boolean(res.ok && res.data?.ok);
   } catch {
+    return false;
   }
 }
 

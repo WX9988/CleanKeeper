@@ -11,6 +11,7 @@ import {
   GuardStateSnapshot,
   IpInspectionReport,
   LaunchLockActionResult,
+  LogoutResult,
   OfficialServiceStatus,
   PingTargetResult,
   RemoteAppConfig,
@@ -44,7 +45,7 @@ export interface CleanKeeperApi {
   resetPassword: (email: string, code: string, newPassword: string) => Promise<AuthResult>;
   enterAsGuest: () => Promise<AuthResult>;
   updateProfile: (displayName: string, avatarId: string) => Promise<UserSession | null>;
-  logout: () => Promise<null>;
+  logout: () => Promise<LogoutResult>;
   getConfig: () => Promise<CleanKeeperConfig>;
   saveConfig: (config: CleanKeeperConfig) => Promise<CleanKeeperConfig>;
   getState: () => Promise<GuardStateSnapshot>;
@@ -75,6 +76,7 @@ export interface CleanKeeperApi {
   hideToBackground: () => Promise<void>;
   onStateChange: (cb: (state: GuardStateSnapshot) => void) => () => void;
   onConfigChange: (cb: (config: CleanKeeperConfig) => void) => () => void;
+  onSessionChange: (cb: (session: UserSession | null) => void) => () => void;
 }
 
 const api: CleanKeeperApi = {
@@ -137,6 +139,11 @@ const api: CleanKeeperApi = {
     const handler = (_event: Electron.IpcRendererEvent, next: CleanKeeperConfig) => cb(next);
     ipcRenderer.on('ck:config', handler);
     return () => ipcRenderer.removeListener('ck:config', handler);
+  },
+  onSessionChange: (cb) => {
+    const handler = (_event: Electron.IpcRendererEvent, next: UserSession | null) => cb(next);
+    ipcRenderer.on('ck:session', handler);
+    return () => ipcRenderer.removeListener('ck:session', handler);
   },
 };
 

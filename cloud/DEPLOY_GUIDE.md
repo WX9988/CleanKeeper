@@ -1,69 +1,77 @@
-# CleanKeeper 0 元上线与云端统一账号配置指南
+# CleanKeeper 0 元多软件统一云端中台部署与初始化指南（v4 架构）
 
-> 全部使用大厂永久免费额度（GitHub + Supabase + Cloudflare + 邮件通道），**完全不碰你的代理服务器**，且 **CleanKeeper** 与 **免费直播提词器** 共用同一套账号与后台。
+> 本架构全部采用免费额度（GitHub Actions + Supabase Postgres / Edge Functions + Cloudflare Workers Assets + Resend），敏感密钥仅存放在云端 RLS 隔离表和环境变量中，客户端与前端零密钥。
 
----
+## 1. 架构拓扑与关键安全边界
 
-## 第一步：注册 GitHub 并建仓库（约 2 分钟 · 自动打包 Win / Mac 安装包）
-1. 打开 https://github.com 注册免费账号（用你的常用邮箱）。
-2. 点击右上角 `+` → **New repository**：
-   - Repository name 填 `CleanKeeper`
-   - 选择 **Public**（开源项目使用 GitHub Actions 打包 Windows/macOS 永久免费）
-   - 点 **Create repository**。
-3. 记下你的仓库名，格式为：`你的用户名/CleanKeeper`。
+- **边缘网关与静态托管**：`cloud/cf-worker.mjs`（Cloudflare Worker + `ASSETS` 绑定 `website/`）
+  - 清洗客户端伪造头（`x-forwarded-for`、`x-real-ip`、`x-client-ip`、`x-ck-client-ip`、`x-ck-proxy-secret`），仅透传 Cloudflare 边缘真实 `cf-connecting-ip` 至 `X-CK-Client-IP` 并附带 `X-CK-Proxy-Secret`。
+  - `/api/admin/*` 响应限制 CORS 为后台同源，不对外开放通配符跨域。
+- **核心业务网关**：`cloud/hub/{index.ts,admin.ts,utils.ts}`（Supabase Edge Function `hub`，部署参数 `verify_jwt: false`，由应用层校验用户/管理员可撤销会话与 `HUB_PROXY_SECRET`）。
+- **数据库**：Supabase PostgreSQL 17（15 张中台表全量开启 RLS 且显式收回 `anon`/`authenticated` 表与序列权限；16 个 `SECURITY DEFINER` RPC 均固定 `search_path = public, extensions, pg_temp`，仅授权 `service_role`）。
 
----
+## 2. 数据库初始化与迁移基线
 
-## 第二步：注册 Supabase 统一数据库与邮箱验证（约 4 分钟 · 免费 5 万月活）
-1. 打开 https://supabase.com → 点 **Start your project**（可直接用刚注册的 GitHub 一键登录）。
-2. 点 **New project**：
-   - Name 填 `cleankeeper-hub`
-   - Region 选 **Singapore (ap-southeast-1)** 或 **Tokyo (ap-northeast-1)**（国内连接更快）
-   - 设置一个数据库密码并创建。
-3. **一键建表**：左侧菜单点 **SQL Editor** → **New query** → 把项目里 [supabase-schema.sql](./supabase-schema.sql) 全部内容复制粘贴进去 → 点 **Run**。
-4. **把你设为唯一后台管理员**（在 SQL Editor 再执行这一行，换成你的邮箱）：
-   ```sql
-   insert into public.admin_emails (email) values ('你的管理员邮箱@gmail.com') on conflict do nothing;
-   ```
-5. **换上高质感验证邮件模板**：
-   - 左侧点 **Authentication → Emails (Templates)**：
-   - **Confirm signup**（注册验证码）：
-     - 标题（Subject）填：`[CleanKeeper] 你的邮箱验证码：{{ .Token }}`
-     - 正文粘贴 [signup-otp.html](./email-templates/signup-otp.html) 全部内容 → Save。
-   - **Reset password**（重置密码验证码）：
-     - 标题（Subject）填：`[CleanKeeper] 重置密码验证码：{{ .Token }}`
-     - 正文粘贴 [reset-password-otp.html](./email-templates/reset-password-otp.html) 全部内容 → Save。
-6. **配置自定义发信（重要，突破免费测试每小时 2 封限制）**：
-   - 在 **Project Settings → Auth → SMTP Settings** 开启 Custom SMTP：
-     - **零域名最快方案（0 元）**：用你的 QQ 邮箱或网易 163 邮箱，开启 POP3/SMTP 拿到「授权码」，填入 `smtp.qq.com`（端口 465）即可发信。
-     - **最专业防进垃圾箱方案（推荐）**：去 https://resend.com 免费注册（每月 3,000 封免费），绑定一个 ¥10~30 的自有域名后填入 Resend SMTP 密钥。
-7. **取出两把公开密钥**：左侧点 **Project Settings → API**：
-   - 复制 **Project URL**（形如 `https://xxxxxx.supabase.co`）
-   - 复制 **anon public** key（形如 `eyJhbGci...`）
+### 2.1 空库全新部署
+在 Supabase **SQL Editor** 直接完整执行 [`cloud/supabase-schema.sql`](./supabase-schema.sql)（单事务建表、约束、触发器、16 个原子 RPC 与精确角色授权）。
 
----
+### 2.2 已有旧库增量升级
+按顺序执行（最低基线为 13 表 schema）：
+1. `cloud/migrations/20261223_harden_sessions_atomic_billing_and_security.sql`
+2. `cloud/migrations/20261224_harden_v4_enterprise_invariants.sql`
 
-## 第三步：注册 Cloudflare 托管官网 + 开启最前沿无感人机验证（约 3 分钟 · 永久免费）
-1. 打开 https://dash.cloudflare.com 注册免费账号。
-2. **部署官网与管理后台（Cloudflare Pages）**：
-   - 左侧点 **Workers & Pages → Create → Pages → Upload assets**（或绑定 GitHub 仓库并将输出目录设为 `website`）。
-   - 直接把本地 `D:\Projects\CleanKeeper\website` 整个文件夹拖上去部署，立刻获得一个全球 HTTPS 网址（如 `https://cleankeeper.pages.dev`，有域名也可直接绑定自定义域名）。
-3. **开启 Turnstile 无感人机验证**：
-   - 左侧点 **Turnstile → Add widget**：
-   - Widget name 填 `CleanKeeper Auth`
-   - Hostname 填你的 Pages 域名（如 `cleankeeper.pages.dev`）
-   - Widget Mode 选 **Managed（推荐，大部分真人无感通过）** → 点 Create。
-   - 记下两把密钥：
-     - **Site Key**（公开，放进客户端与网站）
-     - **Secret Key**（私密，**只**填进 Supabase 后台：**Authentication → Attack Protection → Enable Captcha protection → 选择 Cloudflare Turnstile → 粘贴 Secret Key → Save**！）
+> 升级前请先查询 `app_users` 与 `app_orders` 分布，确认无歧义历史记录；历史订单若无 `entitlement_ledger` 发放源，退款时严禁自动扣回，须人工核对后仅登记退款。
 
----
+### 2.3 安全初始化首位管理员与默认应用（严禁提交密码到 Git）
+在本地终端用 Node.js 生成随机盐、JWT 密钥及 PBKDF2-SHA256（100,000 轮）摘要，再在 Supabase SQL Editor 插入：
 
-## 第四步：把 4 个公开配置发给我，我一键绑定并发布 `v1.0.0`
-注册完成后，只需把下面 4 个公开值发给我（**不要发密码或 Secret Key**）：
-1. GitHub 仓库名（如 `你的用户名/CleanKeeper`）
-2. Supabase Project URL
-3. Supabase Anon Key
-4. Cloudflare Turnstile Site Key + 你的 Pages 官网地址
+```bash
+node -e "
+const c = require('crypto');
+const pass = process.env.INIT_ADMIN_PASS;
+if (!pass || pass.length < 12) throw new Error('Set INIT_ADMIN_PASS (>=12 chars)');
+const salt = c.randomBytes(16).toString('hex');
+const hash = c.pbkdf2Sync(pass, salt, 100000, 32, 'sha256').toString('hex');
+const jwtSecret = c.randomBytes(32).toString('hex');
+console.log({ salt, hash, jwtSecret });
+"
+```
 
-收到后我会自动帮你写入 [assets/cloud-config.json](../assets/cloud-config.json)、[website/config.js](../website/config.js) 和 [package.json](../package.json)，推送代码到 GitHub 触发双端 `.exe` / `.dmg` 自动构建并点亮全链路！
+将输出值填入下方 SQL（不要把明文或真实哈希写入仓库）：
+
+```sql
+INSERT INTO public.hub_settings (
+  id, admin_email, admin_password_salt, admin_password_hash, admin_jwt_secret
+) VALUES (
+  1, 'admin@yourdomain.com', '<GENERATED_SALT>', '<GENERATED_HASH>', '<GENERATED_JWT_SECRET>'
+) ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO public.app_configs (app_id, app_name, brand_subtitle, latest_version)
+VALUES ('cleankeeper', 'CleanKeeper', '网络纯净守护', '1.0.0')
+ON CONFLICT (app_id) DO NOTHING;
+```
+
+## 3. Supabase Edge Function 与环境变量配置
+
+1. 在 Supabase Secrets（Edge Function Secrets）中设置：
+   - `HUB_PROXY_SECRET`：32 字节随机密钥（与 Cloudflare Worker Secret 保持一致，防绕过 Worker 直连源站伪造来源 IP）
+   - `ALLOWED_ADMIN_ORIGINS`：管理后台允许的源（如 `https://cleankeeper-hub.cleankeeper-wx.workers.dev,https://yourdomain.com`）
+   - `ALLOWED_TURNSTILE_HOSTS`：允许的 Turnstile 桥接页主机名（逗号分隔）
+2. 部署 `cloud/hub/{index.ts,admin.ts,utils.ts}` 为 Edge Function `hub`（`verify_jwt = false`）。
+
+## 4. Cloudflare Worker + 静态资源部署
+
+1. 在 Cloudflare Worker 绑定：
+   - Static Assets 目录：`website/`（包含官网首页、`/admin/` 控制台、`/verify/` Turnstile 桥接页）
+   - Secret：`HUB_PROXY_SECRET`（与 Supabase Edge 一致）
+2. 上传 `cloud/cf-worker.mjs` 作为 Worker 入口。
+3. 在管理后台 `/admin/` 的 **全局与接入台** 配置：
+   - Cloudflare Turnstile Site Key / Secret Key（Managed 模式）
+   - Resend API Key 与发件邮箱（绑定自有域名后直接改为 `noreply@yourdomain.com`）
+
+## 5. 上线前核对清单
+
+- [ ] 核对 `pg_proc` 中所有 `rpc_*` 函数对 `anon`/`authenticated` 可执行数均为 `0`，仅 `service_role` 可执行。
+- [ ] 核对桌面端 [`assets/cloud-config.json`](../assets/cloud-config.json) 仅保留公开字段（`appId`、`hubUrl`、`turnstileSiteKey`、`turnstileVerifyUrl`），无任何后端密钥。
+- [ ] 使用真实邮箱测试：注册发码 → 换发旧码失效 → 登录 → 找回改密并验证旧会话立即 `401` → 退出登录并验证云端会话撤销。
+- [ ] 使用后台测试：登录 → 单端退出后旧 JWT 立即 `401` → 全端注销后所有设备失效 → 商业化应用卡密预演/核销/按源重算退款。

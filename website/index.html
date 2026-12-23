@@ -1776,7 +1776,7 @@
           const mac = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
           const relUrl = safeUrl(rel.html_url);
           if (relUrl) document.getElementById('announceLink').href = relUrl;
-          if (!hubVer || cmpVer(ghVer, hubVer) > 0) {
+          if (!hubVer) {
             setLinks(win?.browser_download_url || relUrl, mac?.browser_download_url || relUrl, rel.tag_name);
           } else if (cmpVer(ghVer, hubVer) === 0) {
             setLinks(hubWin || win?.browser_download_url || relUrl, hubMac || mac?.browser_download_url || relUrl, 'v' + hubVer);

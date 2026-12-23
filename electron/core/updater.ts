@@ -2,7 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
 import { AppMetaInfo, UpdateCheckResult } from '../types';
-import { fetchRemoteAppConfig } from './cloudConfig';
+import { CLOUD_CONFIG, fetchRemoteAppConfig } from './cloudConfig';
 
 function readPackageMeta(): { version: string; repoSlug: string; repoUrl: string } {
   const version = app.getVersion() || '1.0.0';
@@ -52,7 +52,20 @@ function safeHttpsUrl(raw: string | null | undefined): string | null {
   try {
     const u = new URL(raw);
     if (u.protocol !== 'https:') return null;
-    return u.href;
+    const host = u.hostname.toLowerCase();
+    let hubHost = '';
+    try {
+      if (CLOUD_CONFIG.hubUrl) hubHost = new URL(CLOUD_CONFIG.hubUrl).hostname.toLowerCase();
+    } catch {
+    }
+    if (
+      host === 'github.com' ||
+      host.endsWith('.githubusercontent.com') ||
+      (hubHost && host === hubHost)
+    ) {
+      return u.href;
+    }
+    return null;
   } catch {
     return null;
   }

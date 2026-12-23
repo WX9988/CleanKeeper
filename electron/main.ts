@@ -464,7 +464,7 @@ function createWindow(startHidden = false) {
 }
 
 function registerIpc() {
-  ipcMain.handle('ck:getSession', () => authStore.getSession());
+  ipcMain.handle('ck:getSession', () => authStore.verifyAndGetSession());
   ipcMain.handle('ck:getAuthConfig', () => getAuthClientConfig());
   ipcMain.handle('ck:getRemoteAppConfig', () => fetchRemoteAppConfig());
   ipcMain.handle(
@@ -615,13 +615,17 @@ if (gotSingleInstanceLock) {
     }
   });
 
+  authStore.onSessionChange((sess) => {
+    mainWindow?.webContents.send('ck:session', sess);
+  });
+
   registerIpc();
-  void cloudSendTelemetry('app_open', authStore.getSession());
+  void cloudSendTelemetry('app_open', authStore.getCachedSession());
   void guardEngine.syncLaunchLocks(true);
   void guardEngine.inspectNow(false);
   void guardEngine.refreshProcesses();
 
-  if (initCfg.policy.autoGuardOnStart && authStore.getSession()) {
+  if (initCfg.policy.autoGuardOnStart && authStore.getCachedSession()) {
     setTimeout(() => {
       void guardEngine.startWatching().then((snap) => {
         if (snap.status === 'watching' && configStore.get().policy.silentOnGuard) {

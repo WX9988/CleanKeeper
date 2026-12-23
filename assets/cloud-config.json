@@ -1,8 +1,6 @@
 {
   "appId": "cleankeeper",
   "hubUrl": "https://cleankeeper-hub.cleankeeper-wx.workers.dev",
-  "supabaseUrl": "https://xqmmpcqrlbkkyygkvuns.supabase.co",
-  "supabaseAnonKey": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhxbW1wY3FybGJra3l5Z2t2dW5zIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5NDA3NTEsImV4cCI6MjExMzUxNjc1MX0.-sDFLhQ_IzCzPlwHSfAPrdlpR_CZEO7--PHSDLwDTm4",
   "turnstileSiteKey": "0x4AAAAAAG8YpS6CvXmwtqX3",
   "turnstileVerifyUrl": "https://cleankeeper-hub.cleankeeper-wx.workers.dev/verify/"
 }

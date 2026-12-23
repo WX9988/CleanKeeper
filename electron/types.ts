@@ -33,13 +33,16 @@ export interface DiscoveredApp {
 
 export interface UserSession {
   userId?: string;
+  appId?: string;
   email: string;
   displayName: string;
   avatarId: string;
   isGuest: boolean;
   membershipTier?: string;
   membershipType?: string;
+  membershipActive?: boolean;
   membershipExpiresAt?: string | null;
+  cloudVerified?: boolean;
   loggedInAt: string;
 }
 
@@ -47,17 +50,29 @@ export interface AuthResult {
   ok: boolean;
   session?: UserSession;
   sessionToken?: string;
+  sessionExpiresAt?: string;
   error?: string;
+}
+
+export interface LogoutResult {
+  ok: boolean;
+  cloudRevoked: boolean;
 }
 
 export interface AuthClientConfig {
   cloudEnabled: boolean;
   turnstileSiteKey: string;
   turnstileVerifyUrl: string;
+  verifyPreloadUrl?: string;
 }
 
 export interface RemoteAppConfig {
   appId: string;
+  appName?: string;
+  billingEnabled?: boolean;
+  turnstileEnabled?: boolean;
+  otpCooldownSec?: number;
+  otpTtlSec?: number;
   latestVersion: string;
   winDownloadUrl: string;
   macDownloadUrl: string;

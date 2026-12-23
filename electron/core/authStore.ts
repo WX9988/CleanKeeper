@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { app, safeStorage } from 'electron';
-import { AuthResult, SendOtpResult, UserSession } from '../types';
+import { AuthResult, LogoutResult, SendOtpResult, UserSession } from '../types';
 import {
   cloudLoginPassword,
   cloudLogoutSession,
@@ -70,6 +70,9 @@ function verifyPowCaptchaToken(token: string): boolean {
 export class AuthStore {
   private filePath: string;
   private db: AuthDatabase;
+  private memoryToken = '';
+  private sessionGen = 0;
+  private sessionListeners = new Set<(session: UserSession | null) => void>();
   private pendingOtps = new Map<string, PendingOtp>();
   private pendingResetOtps = new Map<string, PendingOtp>();
   private hourlySendLog = new Map<string, number[]>();
@@ -79,25 +82,42 @@ export class AuthStore {
     this.db = this.load();
   }
 
-  private encryptToken(raw?: string): string | undefined {
-    if (!raw) return undefined;
+  onSessionChange(cb: (session: UserSession | null) => void): () => void {
+    this.sessionListeners.add(cb);
+    return () => this.sessionListeners.delete(cb);
+  }
+
+  private emitSession() {
+    const snap = this.db.session ? { ...this.db.session } : null;
+    for (const cb of this.sessionListeners) {
+      try {
+        cb(snap);
+      } catch {
+      }
+    }
+  }
+
+  private setActiveToken(raw?: string): string | undefined {
+    this.memoryToken = raw ? String(raw) : '';
+    if (!this.memoryToken) return undefined;
     try {
       if (safeStorage.isEncryptionAvailable()) {
-        return 'enc:' + safeStorage.encryptString(raw).toString('base64');
+        return 'enc:' + safeStorage.encryptString(this.memoryToken).toString('base64');
       }
     } catch {
     }
-    return 'raw:' + Buffer.from(raw, 'utf-8').toString('base64');
+    return undefined;
   }
 
-  private decryptToken(stored?: string): string {
-    if (!stored) return '';
+  private getActiveToken(): string {
+    if (this.memoryToken) return this.memoryToken;
+    const stored = this.db.sessionTokenEnc;
+    if (!stored || !stored.startsWith('enc:')) return '';
     try {
-      if (stored.startsWith('enc:') && safeStorage.isEncryptionAvailable()) {
-        return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
-      }
-      if (stored.startsWith('raw:')) {
-        return Buffer.from(stored.slice(4), 'base64').toString('utf-8');
+      if (safeStorage.isEncryptionAvailable()) {
+        const plain = safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+        this.memoryToken = plain;
+        return plain;
       }
     } catch {
     }
@@ -105,9 +125,15 @@ export class AuthStore {
   }
 
   private load(): AuthDatabase {
+    let needsCleanup = false;
     try {
       if (fs.existsSync(this.filePath)) {
         const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf-8')) as Partial<AuthDatabase>;
+        let sessionTokenEnc = parsed.sessionTokenEnc;
+        if (typeof sessionTokenEnc === 'string' && sessionTokenEnc.startsWith('raw:')) {
+          sessionTokenEnc = undefined;
+          needsCleanup = true;
+        }
         const session =
           parsed.session && !parsed.session.isGuest && parsed.session.email
             ? {
@@ -116,7 +142,7 @@ export class AuthStore {
                   parsed.session.avatarId || pickDefaultAvatar(parsed.session.displayName || 'u'),
               }
             : null;
-        return {
+        const db: AuthDatabase = {
           accounts: Array.isArray(parsed.accounts)
             ? parsed.accounts.map((a) => ({
                 ...a,
@@ -124,8 +150,13 @@ export class AuthStore {
               }))
             : [],
           session,
-          sessionTokenEnc: parsed.sessionTokenEnc,
+          sessionTokenEnc,
         };
+        if (needsCleanup) {
+          this.db = db;
+          this.persist();
+        }
+        return db;
       }
     } catch {
     }
@@ -140,20 +171,61 @@ export class AuthStore {
     }
   }
 
-  getSession(): UserSession | null {
-    const token = this.decryptToken(this.db.sessionTokenEnc);
-    if (this.db.session && token) {
-      void cloudVerifySession(token).then((check) => {
-        if (check.revoked) {
-          this.db.session = null;
-          this.db.sessionTokenEnc = undefined;
-          this.persist();
-        } else if (check.session && this.db.session) {
-          this.db.session = { ...this.db.session, ...check.session };
-          this.persist();
-        }
-      });
+  getCachedSession(): UserSession | null {
+    return this.db.session;
+  }
+
+  async verifyAndGetSession(): Promise<UserSession | null> {
+    if (!this.db.session) return null;
+    if (!isCloudAuthConfigured()) return this.db.session;
+
+    const token = this.getActiveToken();
+    if (!token) {
+      this.sessionGen += 1;
+      this.db.session = null;
+      this.db.sessionTokenEnc = undefined;
+      this.memoryToken = '';
+      this.persist();
+      this.emitSession();
+      return null;
     }
+
+    const myGen = this.sessionGen;
+    const check = await cloudVerifySession(token);
+    if (myGen !== this.sessionGen) {
+      return this.db.session;
+    }
+
+    if (check.status === 'revoked') {
+      this.db.session = null;
+      this.db.sessionTokenEnc = undefined;
+      this.memoryToken = '';
+      this.persist();
+      this.emitSession();
+      return null;
+    }
+
+    if (check.status === 'valid' && check.session && this.db.session) {
+      this.db.session = { ...this.db.session, ...check.session, cloudVerified: true };
+      this.persist();
+      this.emitSession();
+      return this.db.session;
+    }
+
+    if (this.db.session) {
+      this.db.session = {
+        ...this.db.session,
+        cloudVerified: false,
+        membershipActive: false,
+        membershipTier: 'free',
+        membershipType: 'free',
+      };
+      this.emitSession();
+    }
+    return this.db.session;
+  }
+
+  getSession(): UserSession | null {
     return this.db.session;
   }
 
@@ -263,12 +335,14 @@ export class AuthStore {
     if (isCloudAuthConfigured()) {
       const res = await cloudVerifySignupOtp(email, code, displayName, avatarId, password);
       if (res.ok && res.session) {
+        this.sessionGen += 1;
         this.pendingOtps.delete(email);
-        this.db.session = res.session;
-        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
+        this.db.session = { ...res.session, cloudVerified: true };
+        this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
+        this.emitSession();
       }
-      return { ok: res.ok, session: res.session, error: res.error };
+      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
     }
 
     if (this.db.accounts.some((a) => a.email === email)) {
@@ -336,11 +410,13 @@ export class AuthStore {
     if (isCloudAuthConfigured()) {
       const res = await cloudLoginPassword(email, password, captchaToken);
       if (res.ok && res.session) {
-        this.db.session = res.session;
-        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
+        this.sessionGen += 1;
+        this.db.session = { ...res.session, cloudVerified: true };
+        this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
+        this.emitSession();
       }
-      return { ok: res.ok, session: res.session, error: res.error };
+      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -451,12 +527,14 @@ export class AuthStore {
     if (isCloudAuthConfigured()) {
       const res = await cloudVerifyResetPassword(email, code, newPassword);
       if (res.ok && res.session) {
+        this.sessionGen += 1;
         this.pendingResetOtps.delete(email);
-        this.db.session = res.session;
-        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
+        this.db.session = { ...res.session, cloudVerified: true };
+        this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
+        this.emitSession();
       }
-      return { ok: res.ok, session: res.session, error: res.error };
+      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -527,18 +605,22 @@ export class AuthStore {
         acc.avatarId = nextAvatar;
       }
     }
-    const token = this.decryptToken(this.db.sessionTokenEnc);
+    const token = this.getActiveToken();
     if (token) void cloudUpdateProfile(token, displayName, nextAvatar);
     this.persist();
+    this.emitSession();
     return this.db.session;
   }
 
-  logout(): null {
-    const token = this.decryptToken(this.db.sessionTokenEnc);
-    if (token) void cloudLogoutSession(token);
+  async logout(): Promise<LogoutResult> {
+    const token = this.getActiveToken();
+    this.sessionGen += 1;
     this.db.session = null;
     this.db.sessionTokenEnc = undefined;
+    this.memoryToken = '';
     this.persist();
-    return null;
+    this.emitSession();
+    const cloudRevoked = token ? await cloudLogoutSession(token) : true;
+    return { ok: true, cloudRevoked };
   }
 }

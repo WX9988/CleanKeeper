@@ -106,6 +106,7 @@ export default function App() {
   useEffect(() => {
     let unsubState: (() => void) | undefined;
     let unsubConfig: (() => void) | undefined;
+    let unsubSession: (() => void) | undefined;
     (async () => {
       const [sess, cfg, snap] = await Promise.all([
         window.cleanKeeper.getSession(),
@@ -121,6 +122,7 @@ export default function App() {
       setSessionLoaded(true);
       unsubState = window.cleanKeeper.onStateChange((next) => setState(next));
       unsubConfig = window.cleanKeeper.onConfigChange((next) => setConfig(next));
+      unsubSession = window.cleanKeeper.onSessionChange((next) => setSession(next));
       void window.cleanKeeper.getRemoteAppConfig().then((rc) => {
         if (rc) setRemoteConfig(rc);
       });
@@ -128,6 +130,7 @@ export default function App() {
     return () => {
       if (unsubState) unsubState();
       if (unsubConfig) unsubConfig();
+      if (unsubSession) unsubSession();
     };
   }, []);
 
@@ -157,7 +160,7 @@ export default function App() {
   if (!sessionLoaded || !config || !state) {
     return (
       <div className="flex h-screen items-center justify-center bg-white text-sm text-neutral-400 dark:bg-[#1c1c1e]">
-        CleanKeeper
+        CleanKeeper · 正在核验会话状态...
       </div>
     );
   }
