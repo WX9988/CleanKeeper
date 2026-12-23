@@ -1762,7 +1762,9 @@
           hubVer = String(c.latest_version || '').replace(/^v/i, '');
           hubWin = safeUrl(c.win_download_url);
           hubMac = safeUrl(c.mac_download_url);
-          setLinks(hubWin, hubMac, hubVer ? 'v' + hubVer : '');
+          const hubTagPage = hubVer ? safeUrl('https://github.com/' + repo + '/releases/tag/v' + hubVer) : '';
+          if (hubTagPage) document.getElementById('announceLink').href = hubTagPage;
+          setLinks(hubWin || hubTagPage, hubMac || hubTagPage, hubVer ? 'v' + hubVer : '');
         }
       } catch (_) {}
 
@@ -1775,10 +1777,11 @@
           const win = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
           const mac = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
           const relUrl = safeUrl(rel.html_url);
-          if (relUrl) document.getElementById('announceLink').href = relUrl;
           if (!hubVer) {
+            if (relUrl) document.getElementById('announceLink').href = relUrl;
             setLinks(win?.browser_download_url || relUrl, mac?.browser_download_url || relUrl, rel.tag_name);
           } else if (cmpVer(ghVer, hubVer) === 0) {
+            if (relUrl) document.getElementById('announceLink').href = relUrl;
             setLinks(hubWin || win?.browser_download_url || relUrl, hubMac || mac?.browser_download_url || relUrl, 'v' + hubVer);
           }
         }

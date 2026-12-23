@@ -100,7 +100,7 @@ async function hubRequest<T = Record<string, any>>(
   bearerToken?: string
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 25000);
   try {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
@@ -214,7 +214,20 @@ export async function cloudSendSignupOtp(
       captcha_token: captchaToken,
     });
     if (!res.ok || !res.data?.ok) {
-      return { ok: false, error: String(res.data?.error || '验证码发送失败，请稍后重试') };
+      const outcome =
+        res.data?.outcome === 'unknown' || res.data?.outcome === 'rejected'
+          ? res.data.outcome
+          : undefined;
+      const retryAfter =
+        typeof res.data?.retryAfter === 'number' && Number.isFinite(res.data.retryAfter)
+          ? res.data.retryAfter
+          : undefined;
+      return {
+        ok: false,
+        outcome,
+        retryAfter,
+        error: String(res.data?.error || '验证码发送失败，请稍后重试'),
+      };
     }
     return {
       ok: true,
@@ -334,7 +347,20 @@ export async function cloudSendResetOtp(
       captcha_token: captchaToken,
     });
     if (!res.ok || !res.data?.ok) {
-      return { ok: false, error: String(res.data?.error || '重置验证码发送失败，请稍后重试') };
+      const outcome =
+        res.data?.outcome === 'unknown' || res.data?.outcome === 'rejected'
+          ? res.data.outcome
+          : undefined;
+      const retryAfter =
+        typeof res.data?.retryAfter === 'number' && Number.isFinite(res.data.retryAfter)
+          ? res.data.retryAfter
+          : undefined;
+      return {
+        ok: false,
+        outcome,
+        retryAfter,
+        error: String(res.data?.error || '重置验证码发送失败，请稍后重试'),
+      };
     }
     return {
       ok: true,
@@ -508,7 +534,7 @@ export async function cloudLogoutSession(token: string): Promise<boolean> {
   if (!isHubConfigured() || !token) return true;
   try {
     const res = await hubRequest<{ ok?: boolean; cloudRevoked?: boolean }>('/api/auth/logout', {}, 'POST', token);
-    return Boolean(res.ok && res.data?.ok);
+    return Boolean(res.ok && res.data?.ok && res.data?.cloudRevoked !== false);
   } catch {
     return false;
   }

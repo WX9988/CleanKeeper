@@ -79,10 +79,11 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
   const remote = await fetchRemoteAppConfig(true);
   if (remote && remote.latestVersion) {
     const latestVersion = remote.latestVersion.replace(/^v/i, '');
+    const versionTagPage = repoUrl ? `${repoUrl}/releases/tag/v${latestVersion}` : fallbackReleasePage;
     const dlUrl =
       process.platform === 'darwin'
-        ? safeHttpsUrl(remote.macDownloadUrl) || fallbackReleasePage
-        : safeHttpsUrl(remote.winDownloadUrl) || fallbackReleasePage;
+        ? safeHttpsUrl(remote.macDownloadUrl) || versionTagPage
+        : safeHttpsUrl(remote.winDownloadUrl) || versionTagPage;
     if (compareSemver(latestVersion, currentVersion) > 0) {
       return {
         status: 'update_available',

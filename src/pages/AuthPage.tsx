@@ -5,10 +5,11 @@ import { AVATAR_OPTIONS, UserAvatar } from '../components/Avatars';
 import HumanVerifyBox from '../components/HumanVerifyBox';
 
 interface Props {
+  notice?: string | null;
   onAuthenticated: (session: UserSession) => void;
 }
 
-export default function AuthPage({ onAuthenticated }: Props) {
+export default function AuthPage({ notice, onAuthenticated }: Props) {
   const [mode, setMode] = useState<'login' | 'register' | 'reset'>('login');
   const [authConfig, setAuthConfig] = useState<AuthClientConfig | null>(null);
   const [email, setEmail] = useState('');
@@ -83,6 +84,9 @@ export default function AuthPage({ onAuthenticated }: Props) {
               avatarId
             );
       if (!res.ok) {
+        if (typeof res.retryAfter === 'number' && res.retryAfter > 0) {
+          setCooldownSec(Math.ceil(res.retryAfter));
+        }
         setError(res.error || '发送验证码失败');
         setCaptchaReset((v) => v + 1);
         return;
@@ -143,6 +147,12 @@ export default function AuthPage({ onAuthenticated }: Props) {
             CleanKeeper
           </h1>
         </div>
+
+        {notice && (
+          <div className="mb-4 rounded-xl border border-[#FF9F0A]/35 bg-[#FF9F0A]/10 px-3.5 py-2.5 text-xs leading-relaxed text-[#9A5B00] dark:text-[#FFD60A]">
+            {notice}
+          </div>
+        )}
 
         {mode === 'reset' ? (
           <div className="mb-4 flex items-center justify-between">

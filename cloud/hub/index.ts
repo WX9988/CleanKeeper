@@ -21,8 +21,10 @@ Deno.serve(async (request: Request) => {
 
   if (method === 'OPTIONS') return jsonRes({ ok: true }, 200, false, corsOrigin);
 
-  if (!verifyProxyOrigin(request)) {
-    return jsonRes({ ok: false, error: '非法来源访问' }, 403, true, corsOrigin);
+  try {
+  const preProxyCheck = verifyProxyOrigin(request);
+  if (!preProxyCheck.ok) {
+    return jsonRes({ ok: false, error: preProxyCheck.error }, preProxyCheck.status, true, corsOrigin);
   }
 
   let body: Record<string, any> = {};
@@ -36,6 +38,11 @@ Deno.serve(async (request: Request) => {
 
   const settings = await loadHubSettings();
   if (!settings) return jsonRes({ ok: false, error: '中台数据库尚未初始化' }, 503, true, corsOrigin);
+
+  const proxyCheck = verifyProxyOrigin(request, settings);
+  if (!proxyCheck.ok) {
+    return jsonRes({ ok: false, error: proxyCheck.error }, proxyCheck.status, true, corsOrigin);
+  }
 
   const remoteIp = getClientIp(request);
 
@@ -78,21 +85,32 @@ Deno.serve(async (request: Request) => {
   }
 
   if (route === 'auth/logout' && method === 'POST') {
-    const authRes = await resolveUserSession(request);
-    if (!authRes.ok) {
-      if (authRes.status === 503) {
-        return jsonRes({ ok: false, cloudRevoked: false, error: '云端会话撤销服务暂不可用，请重试' }, 503);
-      }
+    const auth = request.headers.get('Authorization') || '';
+    const token = auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
+    if (!token || !token.startsWith('ck_u_')) {
       return jsonRes({ ok: true, cloudRevoked: true, alreadyRevoked: true });
     }
-    const rev = await sbFetch(`user_sessions?id=eq.${encodeURIComponent(authRes.session.id)}&revoked_at=is.null`, {
+    const tokenHash = await sha256Hex(token);
+    const rev = await sbFetch(`user_sessions?token_hash=eq.${encodeURIComponent(tokenHash)}&revoked_at=is.null`, {
       method: 'PATCH',
       body: { revoked_at: new Date().toISOString() },
+      prefer: 'return=representation',
     });
     if (!rev.ok) {
       return jsonRes({ ok: false, cloudRevoked: false, error: '云端会话撤销失败，请重试' }, 503);
     }
-    return jsonRes({ ok: true, cloudRevoked: true });
+    if (Array.isArray(rev.data) && rev.data.length >= 1) {
+      return jsonRes({ ok: true, cloudRevoked: true });
+    }
+    const check = await sbFetch(`user_sessions?token_hash=eq.${encodeURIComponent(tokenHash)}&select=id,revoked_at,expires_at&limit=1`);
+    if (!check.ok) {
+      return jsonRes({ ok: false, cloudRevoked: false, error: '云端会话撤销状态无法确认，请重试' }, 503);
+    }
+    const row = Array.isArray(check.data) ? check.data[0] : null;
+    if (!row || row.revoked_at || new Date(row.expires_at).getTime() <= Date.now()) {
+      return jsonRes({ ok: true, cloudRevoked: true, alreadyRevoked: true });
+    }
+    return jsonRes({ ok: false, cloudRevoked: false, error: '云端会话未能确认撤销，请重试' }, 503);
   }
 
   if (route === 'auth/profile' && method === 'PATCH') {
@@ -441,8 +459,11 @@ Deno.serve(async (request: Request) => {
   }
 
   if (route.startsWith('admin/')) {
-    return handleAdminRoute(request, route, method, url, body, settings, corsOrigin);
+    return await handleAdminRoute(request, route, method, url, body, settings, corsOrigin);
   }
 
   return jsonRes({ ok: false, error: 'Not Found' }, 404);
+  } catch {
+    return jsonRes({ ok: false, error: '服务暂时不可用，请稍后重试' }, 503, true, corsOrigin);
+  }
 });

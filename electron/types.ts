@@ -57,6 +57,7 @@ export interface AuthResult {
 export interface LogoutResult {
   ok: boolean;
   cloudRevoked: boolean;
+  message?: string;
 }
 
 export interface AuthClientConfig {
@@ -89,6 +90,8 @@ export interface SendOtpResult {
   ok: boolean;
   mode?: 'cloud' | 'local_preview';
   cooldownSec?: number;
+  retryAfter?: number;
+  outcome?: 'rejected' | 'unknown';
   previewCode?: string;
   message?: string;
   error?: string;

@@ -26,16 +26,16 @@
 - `purpose` 显式支持：`"signup"` | `"login"` | `"reset"`（未知值直接 `400` 拒绝；旧路径 `POST /api/auth/send-reset-otp` 映射到同一实现）。
 - 换发同 `(app_id, email, purpose)` 新码时在数据库同事务永久作废旧码，校验严格只认最新一条挑战。
 - 成功返回：`{ "ok": true, "sent": true, "mode": "cloud", "purpose": "signup", "cooldownSec": 60, "ttlSec": 600, "message": "..." }`。
-- 超时等不确定发信结果返回 `504` `{ "ok": false, "outcome": "unknown", ... }`，保留验证码有效且不退回频控额度。
+- 超时等不确定发信结果返回 `504` `{ "ok": false, "outcome": "unknown", "error": "..." }`，保留验证码有效且不退回频控额度；触发冷却期限频返回 `429` `{ "ok": false, "retryAfter": <秒>, "error": "..." }`。客户端请求超时应不低于 `25 秒`（大于服务端 Turnstile `5s` + 数据库 `6s` + 发信 `7s` 预算）。
 
-### 2.3 账号注册 / 密码登录 / 验证码登录 / 重置密码（单事务原子落库并签发可撤销 `token`）
-- **注册**：`POST /api/auth/register`
+### 2.3 账号注册 / 密码登录 / 验证码登录 / 重置密码（签发可撤销 `token`）
+- **注册（单事务原子核码 + 建号 + 签发会话）**：`POST /api/auth/register`
   `{ "app_id", "email", "password", "code", "display_name", "avatar_id", "install_id", "platform", "app_version" }`
-- **密码登录**：`POST /api/auth/login`
+- **密码登录（Hub 校验 PBKDF2-SHA256 后更新 `last_login_at` 并创建 `user_sessions`）**：`POST /api/auth/login`
   `{ "app_id", "email", "password", "install_id", "platform", "app_version" }`
-- **验证码登录**：`POST /api/auth/login-otp`
+- **验证码登录（单事务原子核码 + 签发会话）**：`POST /api/auth/login-otp`
   `{ "app_id", "email", "code", "install_id", "platform", "app_version" }`
-- **忘记密码重置**（单事务内完成核码 + 改密 + 原子 `session_version + 1` + 吊销全部旧会话 + 签发新会话）：`POST /api/auth/reset-password`
+- **忘记密码重置（单事务原子核码 + 改密 + `session_version + 1` + 吊销全部旧会话 + 签发新会话）**：`POST /api/auth/reset-password`
   `{ "app_id", "email", "code", "new_password" }`（亦兼容字段名 `password`）
 
 以上四个接口成功后统一返回：
@@ -59,7 +59,7 @@
   }
 }
 ```
-> 客户端必须将 `token` 存入系统加密存储（Windows DPAPI / macOS Keychain / Electron `safeStorage`）；加密不可用时仅存内存，禁止以可逆 Base64 落盘；切号必须带登录代次守卫以丢弃旧账号迟到的校验响应。
+> 客户端必须将 `token` 存入系统加密存储（Windows DPAPI / macOS Keychain / Electron `safeStorage`）；加密不可用时仅存内存，禁止以可逆 Base64 落盘；发起登录/注册/改密前即须分配操作代次（退出亦递增代次），完成时仅允许最新意图提交，防止迟到请求覆写新账号或复活已退出会话。
 
 ### 2.4 会话复核 / 资料修改 / 退出注销（强校验 `Authorization: Bearer <token>`）
 - **复核会话（封禁、改密或应用归档后立刻返回 `401`/`403`）**：
@@ -67,8 +67,8 @@
   返回：`{ "ok": true, "signed": true, "session": { ..., "loggedInAt": "..." }, "membership": { "tier", "type", "active", "expiresAt" } }`
 - **云端同步修改昵称/头像**：
   `PATCH /api/auth/profile` `{ "display_name": "...", "avatar_id": "..." }`
-- **退出并吊销当前会话（严格核对数据库撤销写入，失败返回 `503`）**：
-  `POST /api/auth/logout` → `{ "ok": true, "cloudRevoked": true }`
+- **退出并吊销当前会话（直接按 `token_hash` 幂等撤销，不受应用归档状态阻断；0 行更新时复读校验，无法确认返回 `503` `{ "ok": false, "cloudRevoked": false }`）**：
+  `POST /api/auth/logout` → `{ "ok": true, "cloudRevoked": true }`；客户端须依据 `cloudRevoked` 明确区分“已云端退出”与“仅已退出本机，云端撤销未确认”。
 
 ### 2.5 会员状态查询与卡密原子兑换（强校验 `Authorization: Bearer <token>`，严禁传邮箱）
 - **查本人会员**：`GET /api/membership/status?app_id=<APP_ID>`

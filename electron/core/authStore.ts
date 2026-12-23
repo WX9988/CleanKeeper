@@ -333,16 +333,20 @@ export class AuthStore {
     const avatarId = (avatarIdRaw || '').trim() || pickDefaultAvatar(email);
 
     if (isCloudAuthConfigured()) {
+      const opGen = ++this.sessionGen;
       const res = await cloudVerifySignupOtp(email, code, displayName, avatarId, password);
+      if (opGen !== this.sessionGen) {
+        return { ok: false, error: '登录状态已变更，本次旧请求已忽略' };
+      }
       if (res.ok && res.session) {
-        this.sessionGen += 1;
         this.pendingOtps.delete(email);
         this.db.session = { ...res.session, cloudVerified: true };
         this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
         this.emitSession();
+        return { ok: true, session: this.db.session };
       }
-      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
+      return { ok: false, error: res.error };
     }
 
     if (this.db.accounts.some((a) => a.email === email)) {
@@ -408,15 +412,19 @@ export class AuthStore {
     }
 
     if (isCloudAuthConfigured()) {
+      const opGen = ++this.sessionGen;
       const res = await cloudLoginPassword(email, password, captchaToken);
+      if (opGen !== this.sessionGen) {
+        return { ok: false, error: '登录状态已变更，本次旧请求已忽略' };
+      }
       if (res.ok && res.session) {
-        this.sessionGen += 1;
         this.db.session = { ...res.session, cloudVerified: true };
         this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
         this.emitSession();
+        return { ok: true, session: this.db.session };
       }
-      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
+      return { ok: false, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -525,16 +533,20 @@ export class AuthStore {
     }
 
     if (isCloudAuthConfigured()) {
+      const opGen = ++this.sessionGen;
       const res = await cloudVerifyResetPassword(email, code, newPassword);
+      if (opGen !== this.sessionGen) {
+        return { ok: false, error: '登录状态已变更，本次旧请求已忽略' };
+      }
       if (res.ok && res.session) {
-        this.sessionGen += 1;
         this.pendingResetOtps.delete(email);
         this.db.session = { ...res.session, cloudVerified: true };
         this.db.sessionTokenEnc = this.setActiveToken(res.sessionToken);
         this.persist();
         this.emitSession();
+        return { ok: true, session: this.db.session };
       }
-      return { ok: res.ok, session: this.db.session || res.session, error: res.error };
+      return { ok: false, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -621,6 +633,10 @@ export class AuthStore {
     this.persist();
     this.emitSession();
     const cloudRevoked = token ? await cloudLogoutSession(token) : true;
-    return { ok: true, cloudRevoked };
+    return {
+      ok: true,
+      cloudRevoked,
+      message: cloudRevoked ? '已安全退出并撤销云端会话' : '已退出本机，云端撤销未确认',
+    };
   }
 }

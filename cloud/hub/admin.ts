@@ -26,10 +26,19 @@ export async function handleAdminRoute(
     const rev = await sbFetch(`admin_sessions?id=eq.${encodeURIComponent(adminSessionId)}&revoked_at=is.null`, {
       method: 'PATCH',
       body: { revoked_at: new Date().toISOString() },
+      prefer: 'return=representation',
     });
-    if (!rev.ok) return resJson({ ok: false, error: '退出撤销会话失败，请重试' }, 503);
+    if (!rev.ok) return resJson({ ok: false, cloudRevoked: false, error: '退出撤销会话失败，请重试' }, 503);
+    let confirmed = Array.isArray(rev.data) && rev.data.length >= 1;
+    if (!confirmed) {
+      const check = await sbFetch(`admin_sessions?id=eq.${encodeURIComponent(adminSessionId)}&select=id,revoked_at,expires_at&limit=1`);
+      if (!check.ok) return resJson({ ok: false, cloudRevoked: false, error: '无法确认云端会话撤销状态，请重试' }, 503);
+      const row = Array.isArray(check.data) ? check.data[0] : null;
+      confirmed = !row || Boolean(row.revoked_at) || new Date(row.expires_at).getTime() <= Date.now();
+    }
+    if (!confirmed) return resJson({ ok: false, cloudRevoked: false, error: '云端管理员会话未能确认撤销，请重试' }, 503);
     await writeAudit(adminEmail, 'admin.logout', '', adminSessionId.slice(0, 8), '退出当前管理员会话');
-    return resJson({ ok: true, message: '当前管理员会话已在服务端撤销' });
+    return resJson({ ok: true, cloudRevoked: true, message: '当前管理员会话已在服务端撤销' });
   }
 
   if (route === 'admin/logout-all' && method === 'POST') {
@@ -582,7 +591,16 @@ export async function handleAdminRoute(
       p_plan_id: body.plan_id ? String(body.plan_id).trim() : null,
       p_allow_banned: Boolean(body.allow_banned),
     });
-    if (!rpcRes.ok || !rpcRes.data) return resJson({ ok: false, error: '录单事务执行失败' }, 503);
+    if (!rpcRes.ok || !rpcRes.data) {
+      const errCode = rpcRes.data && typeof rpcRes.data === 'object' ? String(rpcRes.data.code || '') : '';
+      const errText = rpcRes.data && typeof rpcRes.data === 'object'
+        ? `${rpcRes.data.message || ''} ${rpcRes.data.details || ''}`
+        : String(rpcRes.data || '');
+      if (errCode === '23505' && errText.includes('uq_app_orders_channel_extref')) {
+        return resJson({ ok: false, error: '该渠道的外部收款凭证号已入账，请勿重复录单' }, 409);
+      }
+      return resJson({ ok: false, error: '录单事务执行失败' }, 503);
+    }
     return resJson(rpcRes.data, rpcRes.data.ok ? 200 : (rpcRes.data.status || 400));
   }
 

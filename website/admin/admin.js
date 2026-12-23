@@ -186,14 +186,19 @@
 
   async function logout(silent = false, skipServer = false) {
     const prevToken = state.token;
+    let cloudRevoked = skipServer || !prevToken;
     if (!skipServer && prevToken) {
       try {
-        await fetch(API_BASE + '/admin/logout', {
+        const res = await fetch(API_BASE + '/admin/logout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + prevToken },
           body: '{}',
         });
-      } catch (_) {}
+        const out = await res.json().catch(() => ({}));
+        cloudRevoked = Boolean(res.ok && out && out.ok && out.cloudRevoked !== false);
+      } catch (_) {
+        cloudRevoked = false;
+      }
     }
     state.token = '';
     state.adminEmail = '';
@@ -220,7 +225,10 @@
     $('viewRoot').innerHTML = '';
     $('appShell').classList.add('hidden');
     $('loginView').classList.remove('hidden');
-    if (!silent) toast('已安全退出并在服务端吊销当前会话');
+    if (!silent) {
+      if (cloudRevoked) toast('已安全退出并在服务端吊销当前会话', 'ok');
+      else toast('仅已退出本机，云端撤销未确认', 'err');
+    }
   }
 
   function renderAppPicker() {
@@ -1287,7 +1295,15 @@
                   <td>${esc(o.plan_name)}</td>
                   <td class="tnum" style="font-weight:600">${o.is_gift ? '<span class="badge b-purple">赠卡 ¥0</span>' : fmtMoney(o.amount_cents, o.currency)}</td>
                   <td><span class="badge b-gray">${esc(channelLabel[o.channel] || o.channel)}</span>${o.external_ref ? `<div class="mono" style="font-size:11px;color:var(--muted)">${esc(o.external_ref)}</div>` : ''}</td>
-                  <td>${o.status === 'paid' ? '<span class="badge b-green">已入账</span>' : `<span class="badge b-red">已退款${o.reversed_entitlement ? ' · 已扣回' : ''}</span>`}</td>
+                  <td>${
+                    o.status === 'paid'
+                      ? '<span class="badge b-green">已入账</span>'
+                      : o.status === 'refunded'
+                      ? `<span class="badge b-red">已退款${o.reversed_entitlement ? ' · 已扣回' : ''}</span>`
+                      : o.status === 'pending'
+                      ? '<span class="badge b-amber">待支付</span>'
+                      : '<span class="badge b-gray">已取消</span>'
+                  }</td>
                   <td class="tnum" style="color:var(--muted)">${fmtDate(o.created_at)}</td>
                   <td style="text-align:right">
                     ${o.status === 'paid' ? `<button type="button" class="btn btn-soft btn-sm" data-refund-id="${esc(o.id)}" data-refund-no="${esc(o.order_no)}" data-refund-days="${o.entitlement_days || 0}">登记退款</button>` : '<span style="font-size:11.5px;color:var(--muted)">已完结</span>'}
@@ -1324,7 +1340,7 @@
       <form id="refundForm" class="form-stack">
         <div style="font-size:12.5px;color:var(--muted)">此操作仅做财务登记与会员权益冲正，实际资金请先在微信/支付宝渠道退回给用户。</div>
         <div class="toggle-row">
-          <div><strong>同步扣回本次发放的会员权益</strong><span>${entDays > 0 ? `将从该用户当前到期时间扣回 ${entDays} 天` : '如为终身会员将回退至免费版'}</span></div>
+          <div><strong>同步按源重算并扣回本单权益</strong><span>${entDays > 0 ? `勾选后将核对账户流水并重算扣回本单（${entDays} 天）；若已过期或被终身覆盖则保留其他有效权益，若存在历史差额将中止并提示人工复核` : '勾选后将按源重算并撤销本单终身权益，保留之前仍有效的其他订单权益'}</span></div>
           <label class="switch"><input name="reverse_entitlement" type="checkbox" checked /><span class="slider"></span></label>
         </div>
         <div class="field"><label>退款原因</label><input name="reason" required placeholder="如 用户申请 7 天无理由退款" /></div>
@@ -1354,35 +1370,54 @@
   function openNewOrderModal() {
     const cur = currentApp();
     const modalIdem = makeIdemKey('ord');
+    const activeApps = state.apps.filter((a) => !a.is_archived);
+    const listApps = activeApps.length ? activeApps : state.apps;
     openModal('人工录单并原子开通会员', `
       <form id="ordForm" class="form-stack">
         <div class="form-grid">
-          <div class="field"><label>所属软件</label><select name="app_id">${state.apps.map((a) => `<option value="${esc(a.app_id)}"${cur && a.app_id === cur.app_id ? ' selected' : ''}>${esc(a.app_name)}</option>`).join('')}</select></div>
-          <div class="field"><label>收款渠道</label><select name="channel"><option value="wechat">微信线下收款</option><option value="alipay">支付宝线下收款</option><option value="stripe">Stripe</option><option value="manual_grant">人工赠送（¥0）</option></select></div>
+          <div class="field"><label>所属软件</label><select name="app_id" id="ordApp">${listApps.map((a) => `<option value="${esc(a.app_id)}"${cur && a.app_id === cur.app_id ? ' selected' : ''}>${esc(a.app_name)}</option>`).join('')}</select></div>
+          <div class="field"><label>收款渠道</label><select name="channel" id="ordChannel"><option value="wechat">微信线下收款</option><option value="alipay">支付宝线下收款</option><option value="stripe">Stripe</option><option value="manual_grant">人工赠送（¥0）</option></select></div>
         </div>
         <div class="field"><label>已注册用户邮箱 *</label><input name="user_email" type="email" required placeholder="必须是该软件下已注册邮箱" /></div>
         <div class="form-grid">
           <div class="field"><label>权益类型</label><select name="entitlement_type" id="ordType"><option value="timed">限时会员</option><option value="lifetime">终身买断</option></select></div>
+          <div class="field"><label>会员档位编码</label><input name="plan_code" id="ordTier" class="mono" value="pro" required placeholder="如 pro / basic / team" /></div>
+        </div>
+        <div class="form-grid">
           <div class="field"><label>增加天数</label><input name="grant_days" id="ordDays" type="number" min="1" value="365" required /></div>
-        </div>
-        <div class="form-grid">
           <div class="field"><label>套餐名称</label><input name="plan_name" value="年度会员" required /></div>
-          <div class="field"><label>实收金额 / 币种</label><div style="display:flex;gap:6px"><input name="amount_yuan" type="number" step="0.01" min="0" value="99" required style="flex:1" /><select name="currency" style="width:82px"><option value="CNY">CNY</option><option value="USD">USD</option></select></div></div>
         </div>
         <div class="form-grid">
-          <div class="field"><label>外部转账单号 / 凭证（同渠道唯一防重）</label><input name="external_ref" class="mono" placeholder="如 微信单号后 8 位" /></div>
-          <div class="field"><label>备注</label><input name="note" placeholder="可选" /></div>
+          <div class="field"><label>实收金额 / 币种</label><div style="display:flex;gap:6px"><input name="amount_yuan" id="ordAmt" type="number" step="0.01" min="0" value="99" required style="flex:1" /><select name="currency" style="width:82px"><option value="CNY">CNY</option><option value="USD">USD</option></select></div></div>
+          <div class="field"><label>完整外部支付流水号 *（实收必填，同渠道唯一防重）</label><input name="external_ref" id="ordExtRef" class="mono" minlength="6" required placeholder="填写完整微信/支付宝/Stripe 交易单号" /></div>
         </div>
+        <div class="field"><label>备注（如与套餐标价不同须填写授权折扣原因）</label><input name="note" placeholder="可选" /></div>
         <button type="submit" class="btn btn-primary btn-full">确认原子录单并开通</button>
       </form>
     `, (box) => {
       const ordType = box.querySelector('#ordType');
+      const ordTier = box.querySelector('#ordTier');
       const ordDays = box.querySelector('#ordDays');
+      const ordChannel = box.querySelector('#ordChannel');
+      const ordAmt = box.querySelector('#ordAmt');
+      const ordExtRef = box.querySelector('#ordExtRef');
+      const syncReceiptReq = () => {
+        const isGrant = ordChannel.value === 'manual_grant';
+        if (isGrant) ordAmt.value = '0';
+        const needRef = !isGrant && Number(ordAmt.value) > 0;
+        ordExtRef.required = needRef;
+        ordExtRef.minLength = needRef ? 6 : 0;
+      };
       ordType.addEventListener('change', () => {
         const isLife = ordType.value === 'lifetime';
         ordDays.disabled = isLife;
         ordDays.value = isLife ? '0' : '365';
+        ordTier.disabled = isLife;
+        ordTier.value = isLife ? 'lifetime' : 'pro';
       });
+      ordChannel.addEventListener('change', syncReceiptReq);
+      ordAmt.addEventListener('input', syncReceiptReq);
+      syncReceiptReq();
       box.querySelector('#ordForm').addEventListener('submit', async (e) => {
         e.preventDefault();
         const btn = e.target.querySelector('button[type="submit"]');
@@ -1398,7 +1433,7 @@
               channel: fd.get('channel'),
               user_email: fd.get('user_email'),
               plan_name: fd.get('plan_name'),
-              plan_code: ordType.value === 'lifetime' ? 'lifetime' : 'pro',
+              plan_code: ordType.value === 'lifetime' ? 'lifetime' : (String(ordTier.value || 'pro').trim().toLowerCase() || 'pro'),
               entitlement_type: ordType.value,
               currency: fd.get('currency') || 'CNY',
               amount_cents: Math.round(Number(fd.get('amount_yuan')) * 100),
@@ -1978,35 +2013,35 @@
   function buildSdkPrompt(app) {
     const base = String(cfgObj.apiBaseUrl || cfgObj.hubUrl || window.location.origin).replace(/\/+$/, '');
     const siteKey = (state.globalSettings && state.globalSettings.turnstile_site_key) || '';
-    return `请将当前项目接入我的统一云端中台（Hub v3 标准契约 · 零密钥前端架构）：
+    return `请将当前项目接入我的统一云端中台（Hub v4 标准契约 · 零密钥前端架构）：
 - HUB_BASE_URL: ${base}
 - APP_ID: ${app.app_id}
 - TURNSTILE_SITE_KEY: ${siteKey}
 - 商业化模式: ${app.billing_enabled ? '已开启会员订阅与卡密兑换' : '免费开源模式'}
 
-标准接口契约（v3）：
+标准接口契约（v4）：
 1. 拉取公开配置/套餐/热更新公告：
    GET  ${base}/api/app-config?app_id=${app.app_id}
-2. 发送 6 位邮箱验证码（purpose 支持 "signup" | "login" | "reset"，10 分钟有效）：
+2. 发送 6 位邮箱验证码（purpose 显式支持 "signup" | "login" | "reset"，10 分钟有效；超限返回 retryAfter，超时返回 504 outcome="unknown"）：
    POST ${base}/api/auth/send-otp        { app_id, email, purpose, captcha_token }
-3. 邮箱验证码注册（返回顶层 token + session）：
+3. 邮箱验证码注册（单事务原子核码建号签发 token + session）：
    POST ${base}/api/auth/register        { app_id, email, password, code, display_name, avatar_id, install_id, platform, app_version }
-4. 密码登录 / 验证码登录（返回顶层 token + session；封禁返回 403）：
+4. 密码登录 / 验证码登录（返回顶层 token + sessionExpiresAt + session；封禁返回 403）：
    POST ${base}/api/auth/login           { app_id, email, password, install_id, platform, app_version }
    POST ${base}/api/auth/login-otp       { app_id, email, code, install_id, platform, app_version }
-5. 忘记密码重置（同时吊销旧会话并签发新 token）：
+5. 忘记密码重置（单事务核码、改密、递增 session_version、吊销全部旧会话并签发新 token）：
    POST ${base}/api/auth/reset-password  { app_id, email, code, new_password }
-6. 会话复核 / 资料更新 / 退出注销（均必须带 Header: Authorization: Bearer <token>）：
+6. 会话复核 / 资料更新 / 退出注销（均必须带 Header: Authorization: Bearer <token>；退出独立于归档状态并返回 cloudRevoked）：
    GET   ${base}/api/auth/me?app_id=${app.app_id}
    PATCH ${base}/api/auth/profile        { display_name, avatar_id }
    POST  ${base}/api/auth/logout
-7. 会员状态与激活码兑换（强绑定 Bearer token，不传邮箱，防并发双花）：
+7. 会员状态与激活码兑换（强绑定 Bearer token，按主体+操作+请求键+摘要去重）：
    GET  ${base}/api/membership/status?app_id=${app.app_id}
    POST ${base}/api/membership/redeem    Header: X-Idempotency-Key + Body: { app_id, code }
 8. 启动活跃度上报（匿名设备维度，不传邮箱）：
    POST ${base}/api/telemetry            { app_id, install_id, platform, app_version }
-9. Cloudflare Turnstile 人机验证桥接页：
-   ${base}/verify/?sitekey=${siteKey}`;
+9. Cloudflare Turnstile 人机验证桥接页（含强制 action=otp_auth）：
+   ${base}/verify/?sitekey=${siteKey}&action=otp_auth`;
   }
 
   function renderSettings() {
@@ -2055,7 +2090,7 @@
       ${app ? `
       <div class="card">
         <div class="card-head">
-          <div><h3>🚀 新软件 3 分钟 AI 接入规范（v3 标准会话契约）</h3><p>切换目标软件，复制下方规范发给 Codex / Antigravity 即可精准对接</p></div>
+          <div><h3>🚀 新软件 3 分钟 AI 接入规范（v4 标准会话契约）</h3><p>切换目标软件，复制下方规范发给 Codex / Antigravity 即可精准对接</p></div>
           <div style="display:flex;gap:8px;align-items:center">
             ${renderAppSelectorBar()}
             <button type="button" id="btnCopySdk" class="btn btn-blue btn-sm">一键复制给 AI</button>
@@ -2106,7 +2141,7 @@
 
     if ($('btnCopySdk')) {
       $('btnCopySdk').addEventListener('click', () => {
-        navigator.clipboard.writeText($('sdkBox').textContent).then(() => toast('已复制 v3 标准接入指令', 'ok')).catch(() => toast('复制失败', 'err'));
+        navigator.clipboard.writeText($('sdkBox').textContent).then(() => toast('已复制 v4 标准接入指令', 'ok')).catch(() => toast('复制失败', 'err'));
       });
     }
   }
@@ -2149,7 +2184,7 @@
     { name: '邮件模板可视化工坊', sub: '沙箱实时预览与测试发信', run: () => switchTab('email') },
     { name: '社群二维码与热更新公告', sub: '免重打包实时修改弹窗公告', run: () => switchTab('community') },
     { name: '安全风控与审计日志', sub: '防刷策略、验证码挑战与操作审计', run: () => switchTab('security') },
-    { name: '全局设置与 AI 接入台', sub: '全局底座配置、吊销会话、v3 接入规范', run: () => switchTab('settings') },
+    { name: '全局设置与 AI 接入台', sub: '全局底座配置、吊销会话、v4 接入规范', run: () => switchTab('settings') },
     { name: '切换深色 / 浅色外观', sub: 'Theme Toggle', run: () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') },
   ];
 

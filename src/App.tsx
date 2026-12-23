@@ -102,6 +102,7 @@ export default function App() {
   const [editAvatar, setEditAvatar] = useState('aurora');
   const [articleModal, setArticleModal] = useState<ArticlePopupPayload | null>(null);
   const [remoteConfig, setRemoteConfig] = useState<RemoteAppConfig | null>(null);
+  const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
 
   useEffect(() => {
     let unsubState: (() => void) | undefined;
@@ -168,7 +169,9 @@ export default function App() {
   if (!session) {
     return (
       <AuthPage
+        notice={logoutNotice}
         onAuthenticated={(next) => {
+          setLogoutNotice(null);
           setSession(next);
           setWelcomeModalView('intro');
         }}
@@ -227,7 +230,12 @@ export default function App() {
 
   const handleLogout = async () => {
     setShowProfileModal(false);
-    await window.cleanKeeper.logout();
+    const res = await window.cleanKeeper.logout();
+    setLogoutNotice(
+      res && res.cloudRevoked === false
+        ? res.message || '已退出本机，云端撤销未确认（如在公共设备，请联网后重新登录再退出）'
+        : null
+    );
     setSession(null);
   };
 

@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS public.hub_settings (
   turnstile_secret_key TEXT NOT NULL DEFAULT '',
   default_sender_email TEXT NOT NULL DEFAULT '',
   default_resend_api_key TEXT NOT NULL DEFAULT '',
+  proxy_secret TEXT NOT NULL DEFAULT '',
   updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
@@ -26,11 +27,11 @@ CREATE TABLE IF NOT EXISTS public.app_configs (
   sender_name TEXT NOT NULL DEFAULT '',
   sender_email TEXT NOT NULL DEFAULT '',
   resend_api_key TEXT NOT NULL DEFAULT '',
-  signup_subject TEXT NOT NULL DEFAULT '[CleanKeeper] 邮箱安全验证',
+  signup_subject TEXT NOT NULL DEFAULT '[{{APP_NAME}}] 邮箱安全验证',
   signup_html TEXT NOT NULL DEFAULT '',
-  login_subject TEXT NOT NULL DEFAULT '[CleanKeeper] 邮箱登录安全验证',
+  login_subject TEXT NOT NULL DEFAULT '[{{APP_NAME}}] 邮箱登录安全验证',
   login_html TEXT NOT NULL DEFAULT '',
-  reset_subject TEXT NOT NULL DEFAULT '[CleanKeeper] 重置登录密码验证',
+  reset_subject TEXT NOT NULL DEFAULT '[{{APP_NAME}}] 重置登录密码验证',
   reset_html TEXT NOT NULL DEFAULT '',
   otp_cooldown_sec INTEGER NOT NULL DEFAULT 60,
   otp_hourly_limit INTEGER NOT NULL DEFAULT 5,
@@ -225,6 +226,8 @@ CREATE TABLE IF NOT EXISTS public.app_orders (
   plan_name TEXT NOT NULL,
   amount_cents INTEGER NOT NULL DEFAULT 0,
   face_value_cents INTEGER NOT NULL DEFAULT 0,
+  list_price_cents INTEGER NOT NULL DEFAULT 0,
+  discount_reason TEXT NOT NULL DEFAULT '',
   is_cash_receipt BOOLEAN NOT NULL DEFAULT FALSE,
   currency TEXT NOT NULL DEFAULT 'CNY',
   channel TEXT NOT NULL DEFAULT 'license_key',
@@ -255,6 +258,7 @@ CREATE TABLE IF NOT EXISTS public.entitlement_ledger (
   delta_days INTEGER NOT NULL DEFAULT 0,
   grant_tier TEXT NOT NULL DEFAULT '',
   grant_type TEXT NOT NULL DEFAULT '',
+  is_override BOOLEAN NOT NULL DEFAULT FALSE,
   is_reversed BOOLEAN NOT NULL DEFAULT FALSE,
   reversed_at TIMESTAMPTZ,
   reversed_by_order_id UUID,
@@ -311,27 +315,48 @@ ALTER TABLE public.app_orders ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.entitlement_ledger ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
 
-REVOKE ALL ON TABLE public.hub_settings FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_configs FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_users FROM anon, authenticated;
-REVOKE ALL ON TABLE public.user_sessions FROM anon, authenticated;
-REVOKE ALL ON TABLE public.admin_sessions FROM anon, authenticated;
-REVOKE ALL ON TABLE public.idempotency_keys FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_otps FROM anon, authenticated;
-REVOKE ALL ON TABLE public.otp_send_logs FROM anon, authenticated;
-REVOKE ALL ON TABLE public.rate_limit_events FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_telemetry FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_plans FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_license_keys FROM anon, authenticated;
-REVOKE ALL ON TABLE public.app_orders FROM anon, authenticated;
-REVOKE ALL ON TABLE public.entitlement_ledger FROM anon, authenticated;
-REVOKE ALL ON TABLE public.admin_audit_logs FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.app_otps_id_seq FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.otp_send_logs_id_seq FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.rate_limit_events_id_seq FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.app_telemetry_id_seq FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.entitlement_ledger_id_seq FROM anon, authenticated;
-REVOKE ALL ON SEQUENCE public.admin_audit_logs_id_seq FROM anon, authenticated;
+REVOKE ALL ON TABLE public.hub_settings FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_configs FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_users FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.user_sessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.admin_sessions FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.idempotency_keys FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_otps FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.otp_send_logs FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.rate_limit_events FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_telemetry FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_plans FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_license_keys FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.app_orders FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.entitlement_ledger FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.admin_audit_logs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.hub_settings TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_configs TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_users TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.user_sessions TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_sessions TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.idempotency_keys TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_otps TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.otp_send_logs TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.rate_limit_events TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_telemetry TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_plans TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_license_keys TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_orders TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.entitlement_ledger TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.admin_audit_logs TO service_role;
+REVOKE ALL ON SEQUENCE public.app_otps_id_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.otp_send_logs_id_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.rate_limit_events_id_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.app_telemetry_id_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.entitlement_ledger_id_seq FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON SEQUENCE public.admin_audit_logs_id_seq FROM PUBLIC, anon, authenticated;
+GRANT USAGE, SELECT ON SEQUENCE public.app_otps_id_seq TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.otp_send_logs_id_seq TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.rate_limit_events_id_seq TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.app_telemetry_id_seq TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.entitlement_ledger_id_seq TO service_role;
+GRANT USAGE, SELECT ON SEQUENCE public.admin_audit_logs_id_seq TO service_role;
 
 CREATE OR REPLACE FUNCTION public.trg_restrict_app_delete()
 RETURNS TRIGGER
@@ -1015,8 +1040,8 @@ DECLARE
   v_exp TIMESTAMPTZ := NULL;
   v_user public.app_users%ROWTYPE;
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM public.app_configs WHERE app_id = p_app_id) THEN
-    RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '请选择有效的所属应用');
+  IF NOT EXISTS (SELECT 1 FROM public.app_configs WHERE app_id = p_app_id AND is_archived = FALSE) THEN
+    RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '请选择有效且未归档的所属应用');
   END IF;
 
   IF v_type NOT IN ('free', 'timed', 'lifetime') THEN
@@ -1076,6 +1101,92 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.fn_replay_user_entitlement(p_user_id UUID)
+RETURNS TABLE(tier TEXT, mtype TEXT, expires_at TIMESTAMPTZ, active_events INTEGER)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_ev RECORD;
+  v_cur_tier TEXT := 'free';
+  v_cur_type TEXT := 'free';
+  v_cur_exp TIMESTAMPTZ := NULL;
+  v_cnt INTEGER := 0;
+  v_gtype TEXT;
+  v_gtier TEXT;
+BEGIN
+  FOR v_ev IN
+    SELECT source_type, grant_tier, grant_type, after_tier, after_type, after_expires_at,
+           delta_days, is_override, created_at
+    FROM public.entitlement_ledger
+    WHERE user_id = p_user_id
+      AND is_reversed = FALSE
+      AND source_type IN (
+        'legacy_opening_balance', 'license_redeem', 'manual_order',
+        'admin_grant', 'user_create_grant', 'admin_reset_free', 'admin_force_replace'
+      )
+    ORDER BY created_at ASC, id ASC
+  LOOP
+    v_cnt := v_cnt + 1;
+    v_gtype := COALESCE(NULLIF(v_ev.grant_type, ''), v_ev.after_type);
+    v_gtier := COALESCE(NULLIF(v_ev.grant_tier, ''), NULLIF(v_ev.after_tier, ''), 'pro');
+
+    IF v_ev.source_type = 'admin_reset_free' OR v_gtype = 'free' THEN
+      v_cur_tier := 'free';
+      v_cur_type := 'free';
+      v_cur_exp := NULL;
+    ELSIF v_ev.source_type = 'legacy_opening_balance' THEN
+      IF v_gtype = 'lifetime' THEN
+        v_cur_tier := 'lifetime';
+        v_cur_type := 'lifetime';
+        v_cur_exp := NULL;
+      ELSIF v_gtype = 'timed' AND v_ev.after_expires_at IS NOT NULL THEN
+        v_cur_tier := CASE WHEN v_gtier IN ('free', 'lifetime') THEN 'pro' ELSE v_gtier END;
+        v_cur_type := 'timed';
+        v_cur_exp := v_ev.after_expires_at;
+      END IF;
+    ELSIF v_ev.source_type = 'admin_force_replace' OR COALESCE(v_ev.is_override, FALSE) THEN
+      IF v_gtype = 'lifetime' THEN
+        v_cur_tier := 'lifetime';
+        v_cur_type := 'lifetime';
+        v_cur_exp := NULL;
+      ELSIF v_gtype = 'timed' THEN
+        v_cur_tier := CASE WHEN v_gtier IN ('free', 'lifetime') THEN 'pro' ELSE v_gtier END;
+        v_cur_type := 'timed';
+        IF v_ev.after_expires_at IS NOT NULL THEN
+          v_cur_exp := v_ev.after_expires_at;
+        ELSIF COALESCE(v_ev.delta_days, 0) > 0 THEN
+          v_cur_exp := v_ev.created_at + make_interval(days => v_ev.delta_days);
+        ELSE
+          v_cur_tier := 'free';
+          v_cur_type := 'free';
+          v_cur_exp := NULL;
+        END IF;
+      END IF;
+    ELSIF v_gtype = 'lifetime' THEN
+      v_cur_tier := 'lifetime';
+      v_cur_type := 'lifetime';
+      v_cur_exp := NULL;
+    ELSIF v_gtype = 'timed' AND COALESCE(v_ev.delta_days, 0) > 0 THEN
+      IF v_cur_type <> 'lifetime' THEN
+        v_cur_exp := GREATEST(v_ev.created_at, COALESCE(v_cur_exp, v_ev.created_at)) + make_interval(days => v_ev.delta_days);
+        v_cur_tier := CASE WHEN v_gtier IN ('free', 'lifetime') THEN 'pro' ELSE v_gtier END;
+        v_cur_type := 'timed';
+      END IF;
+    END IF;
+  END LOOP;
+
+  IF v_cur_type = 'timed' AND (v_cur_exp IS NULL OR v_cur_exp <= now()) THEN
+    v_cur_tier := 'free';
+    v_cur_type := 'free';
+    v_cur_exp := NULL;
+  END IF;
+
+  RETURN QUERY SELECT v_cur_tier, v_cur_type, v_cur_exp, v_cnt;
+END;
+$$;
+
 CREATE OR REPLACE FUNCTION public.rpc_redeem_license_atomic(
   p_app_id TEXT,
   p_user_id UUID,
@@ -1098,6 +1209,7 @@ DECLARE
   v_scoped_idem TEXT := CASE WHEN v_idem IS NOT NULL THEN v_actor_scope || ':' || v_idem ELSE NULL END;
   v_req_hash TEXT := encode(extensions.digest(p_app_id || '|' || p_user_id::text || '|' || v_code, 'sha256'), 'hex');
   v_idem_row public.idempotency_keys%ROWTYPE;
+  v_app public.app_configs%ROWTYPE;
   v_user public.app_users%ROWTYPE;
   v_key public.app_license_keys%ROWTYPE;
   v_after_tier TEXT;
@@ -1122,6 +1234,22 @@ BEGIN
       END IF;
       RETURN v_idem_row.response_json || jsonb_build_object('idempotent', true);
     END IF;
+    IF EXISTS (
+      SELECT 1 FROM public.app_orders o
+      WHERE o.app_id = p_app_id AND o.user_id = p_user_id AND o.idempotency_key = v_idem
+        AND NOT EXISTS (
+          SELECT 1 FROM public.idempotency_keys ik
+          WHERE ik.app_id = p_app_id AND ik.operation = 'redeem' AND ik.idem_key = v_idem
+        )
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'status', 409, 'needs_manual_review', true,
+        'error', '检测到历史版本遗留同请求键且无法自动确认原主体与参数，已拒绝自动重放，请人工核对原订单');
+    END IF;
+  END IF;
+
+  SELECT * INTO v_app FROM public.app_configs WHERE app_id = p_app_id FOR SHARE;
+  IF NOT FOUND OR v_app.is_archived THEN
+    RETURN jsonb_build_object('ok', false, 'status', 403, 'error', '该应用不存在或已归档停用，暂停卡密兑换');
   END IF;
 
   SELECT * INTO v_user
@@ -1211,22 +1339,22 @@ BEGIN
 
   INSERT INTO public.app_orders (
     order_no, app_id, user_id, user_email, plan_id, plan_code, plan_name,
-    amount_cents, face_value_cents, is_cash_receipt, currency, channel, status,
+    amount_cents, face_value_cents, list_price_cents, is_cash_receipt, currency, channel, status,
     license_code, license_key_id, is_gift, entitlement_days, entitlement_type, idempotency_key, note
   ) VALUES (
     v_order_no, p_app_id, v_user.id, v_user.email, v_key.plan_id, v_key.plan_code, v_key.plan_name,
-    v_cash_cents, COALESCE(v_key.price_cents, 0), v_is_cash, COALESCE(v_key.currency, 'CNY'),
+    v_cash_cents, COALESCE(v_key.price_cents, 0), COALESCE(v_key.price_cents, 0), v_is_cash, COALESCE(v_key.currency, 'CNY'),
     CASE WHEN v_key.is_gift THEN 'gift_key' WHEN v_is_cash THEN 'license_key' ELSE 'prepaid_key' END,
     'paid', v_masked_code, v_key.id, v_key.is_gift, v_key.duration_days, v_key.entitlement_type,
     v_scoped_idem, COALESCE(NULLIF(v_key.batch_note, ''), CASE WHEN v_key.is_gift THEN '赠卡兑换（零现金实收）' WHEN v_is_cash THEN '卡密兑换入账' ELSE '卡密权益履约（收款另计）' END)
   ) RETURNING id INTO v_order_id;
 
   INSERT INTO public.entitlement_ledger (
-    app_id, user_id, order_id, source_type, source_id, delta_days, grant_tier, grant_type,
+    app_id, user_id, order_id, source_type, source_id, delta_days, grant_tier, grant_type, is_override,
     before_tier, before_type, before_expires_at,
     after_tier, after_type, after_expires_at, actor, note
   ) VALUES (
-    p_app_id, v_user.id, v_order_id, 'license_redeem', v_order_no, v_key.duration_days, v_after_tier, v_after_type,
+    p_app_id, v_user.id, v_order_id, 'license_redeem', v_order_no, v_key.duration_days, v_after_tier, v_after_type, FALSE,
     v_user.membership_tier, v_user.membership_type, v_user.membership_expires_at,
     v_after_tier, v_after_type, v_after_exp, p_actor, format('兑换卡密 %s (%s)', v_masked_code, v_key.plan_name)
   );
@@ -1285,20 +1413,35 @@ DECLARE
   v_eff_amount INTEGER := GREATEST(0, COALESCE(p_amount_cents, 0));
   v_eff_currency TEXT := UPPER(COALESCE(NULLIF(TRIM(p_currency), ''), 'CNY'));
   v_eff_plan_name TEXT := COALESCE(NULLIF(TRIM(p_plan_name), ''), '人工开通会员');
+  v_hash_tier TEXT;
+  v_hash_days INTEGER;
   v_req_hash TEXT;
   v_idem_row public.idempotency_keys%ROWTYPE;
   v_after_tier TEXT;
   v_after_type TEXT;
   v_after_exp TIMESTAMPTZ;
+  v_is_override BOOLEAN := FALSE;
+  v_list_price INTEGER := 0;
+  v_discount_reason TEXT := '';
   v_order_no TEXT := '';
   v_order_id UUID := NULL;
   v_is_cash BOOLEAN := FALSE;
+  v_constraint TEXT := '';
   v_result JSONB;
 BEGIN
+  v_hash_tier := CASE
+    WHEN v_eff_type = 'free' THEN 'free'
+    WHEN v_eff_type = 'lifetime' THEN 'lifetime'
+    ELSE COALESCE(NULLIF(v_eff_tier, ''), 'pro')
+  END;
+  v_hash_days := CASE WHEN v_eff_type = 'timed' THEN v_eff_days ELSE 0 END;
+
   v_req_hash := encode(extensions.digest(
-    p_app_id || '|' || p_user_id::text || '|' || v_eff_type || '|' || v_eff_tier || '|' ||
-    v_eff_days::text || '|' || p_create_order::text || '|' || v_eff_amount::text || '|' ||
-    v_eff_currency || '|' || v_channel || '|' || v_ext_ref || '|' || COALESCE(p_plan_id::text, ''),
+    p_app_id || '|' || p_user_id::text || '|' || v_eff_type || '|' || v_hash_tier || '|' ||
+    v_hash_days::text || '|' || p_create_order::text || '|' || v_eff_amount::text || '|' ||
+    v_eff_currency || '|' || v_channel || '|' || v_eff_plan_name || '|' || v_ext_ref || '|' ||
+    COALESCE(p_plan_id::text, '') || '|' || COALESCE(p_force_downgrade, FALSE)::text || '|' ||
+    COALESCE(p_allow_banned, FALSE)::text,
     'sha256'
   ), 'hex');
 
@@ -1313,16 +1456,32 @@ BEGIN
       END IF;
       RETURN v_idem_row.response_json || jsonb_build_object('idempotent', true);
     END IF;
+    IF p_create_order AND EXISTS (
+      SELECT 1 FROM public.app_orders o
+      WHERE o.app_id = p_app_id AND o.user_id = p_user_id AND o.idempotency_key = v_idem
+        AND NOT EXISTS (
+          SELECT 1 FROM public.idempotency_keys ik
+          WHERE ik.app_id = p_app_id AND ik.operation = v_op AND ik.idem_key = v_idem
+        )
+    ) THEN
+      RETURN jsonb_build_object('ok', false, 'status', 409, 'needs_manual_review', true,
+        'error', '检测到历史版本遗留同请求键且无法自动确认原操作主体与参数，已拒绝自动重放，请人工核对原订单');
+    END IF;
   END IF;
 
-  SELECT * INTO v_app FROM public.app_configs WHERE app_id = p_app_id;
+  SELECT * INTO v_app FROM public.app_configs WHERE app_id = p_app_id FOR SHARE;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'status', 404, 'error', '所属软件不存在');
   END IF;
 
+  IF p_create_order AND v_app.is_archived THEN
+    RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '该应用已归档停用，禁止录入新订单');
+  END IF;
+
+  v_list_price := v_eff_amount;
   IF p_plan_id IS NOT NULL THEN
-    SELECT * INTO v_plan FROM public.app_plans WHERE id = p_plan_id AND app_id = p_app_id AND is_active = TRUE;
-    IF NOT FOUND THEN
+    SELECT * INTO v_plan FROM public.app_plans WHERE id = p_plan_id AND app_id = p_app_id FOR SHARE;
+    IF NOT FOUND OR NOT v_plan.is_active THEN
       RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '所选套餐不存在或已下架');
     END IF;
     v_eff_type := v_plan.entitlement_type;
@@ -1330,21 +1489,36 @@ BEGIN
     v_eff_days := v_plan.duration_days;
     v_eff_plan_name := v_plan.name;
     v_eff_currency := v_plan.currency;
+    v_list_price := v_plan.price_cents;
+    IF p_create_order AND v_channel <> 'manual_grant' AND v_eff_amount <> v_plan.price_cents THEN
+      IF TRIM(COALESCE(p_note, '')) = '' THEN
+        RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '实收金额与所选套餐标价不一致时，必须在备注中说明授权折扣或调价原因');
+      END IF;
+      v_discount_reason := LEFT(TRIM(p_note), 200);
+    END IF;
+  END IF;
+
+  IF p_create_order AND v_channel = 'manual_grant' AND v_eff_amount > 0 THEN
+    RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '人工赠送渠道金额必须为 0；实际收款请选择对应支付渠道并填写完整凭证号');
   END IF;
 
   IF p_create_order AND v_eff_amount > 0 AND NOT v_app.billing_enabled THEN
     RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '该应用未开启商业化收费开关，无法录入实收付费订单');
   END IF;
 
-  IF p_create_order AND v_ext_ref <> '' THEN
-    IF EXISTS (SELECT 1 FROM public.app_orders WHERE app_id = p_app_id AND channel = v_channel AND external_ref = v_ext_ref) THEN
-      RETURN jsonb_build_object('ok', false, 'status', 409, 'error', '该渠道的外部收款凭证号已入账，请勿重复录单');
-    END IF;
+  IF p_create_order AND v_eff_amount > 0 AND v_channel <> 'manual_grant' AND LENGTH(v_ext_ref) < 6 THEN
+    RETURN jsonb_build_object('ok', false, 'status', 400, 'error', '正金额现金实收订单必须填写完整的外部支付凭证单号（至少 6 位）');
   END IF;
 
   SELECT * INTO v_user FROM public.app_users WHERE id = p_user_id AND app_id = p_app_id FOR UPDATE;
   IF NOT FOUND THEN
     RETURN jsonb_build_object('ok', false, 'status', 404, 'error', '未找到目标用户或应用不匹配');
+  END IF;
+
+  IF p_create_order AND v_ext_ref <> '' THEN
+    IF EXISTS (SELECT 1 FROM public.app_orders WHERE app_id = p_app_id AND channel = v_channel AND external_ref = v_ext_ref) THEN
+      RETURN jsonb_build_object('ok', false, 'status', 409, 'error', '该渠道的外部收款凭证号已入账，请勿重复录单');
+    END IF;
   END IF;
 
   IF v_user.is_banned AND NOT p_allow_banned THEN
@@ -1364,6 +1538,7 @@ BEGIN
     v_after_type := 'free';
     v_after_exp := NULL;
     v_eff_days := 0;
+    v_is_override := TRUE;
   ELSIF v_eff_type = 'lifetime' THEN
     v_after_tier := 'lifetime';
     v_after_type := 'lifetime';
@@ -1386,56 +1561,76 @@ BEGIN
         'error', format('目标用户当前有效档位为「%s」，跨档调整为「%s」需显式确认', v_user.membership_tier, v_after_tier)
       );
     END IF;
+    IF p_force_downgrade AND (
+      v_user.membership_type = 'lifetime'
+      OR (v_user.membership_type = 'timed' AND v_user.membership_expires_at > now() AND v_user.membership_tier <> v_after_tier)
+    ) THEN
+      v_is_override := TRUE;
+    END IF;
     v_after_type := 'timed';
     v_after_exp := GREATEST(now(), COALESCE(v_user.membership_expires_at, now())) + make_interval(days => v_eff_days);
   END IF;
 
-  UPDATE public.app_users
-  SET membership_tier = v_after_tier, membership_type = v_after_type, membership_expires_at = v_after_exp
-  WHERE id = v_user.id;
+  BEGIN
+    UPDATE public.app_users
+    SET membership_tier = v_after_tier, membership_type = v_after_type, membership_expires_at = v_after_exp
+    WHERE id = v_user.id;
 
-  IF p_create_order THEN
-    v_is_cash := (v_eff_amount > 0 AND v_channel <> 'manual_grant');
-    v_order_no := 'ORD' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISS') || UPPER(SUBSTR(md5(gen_random_uuid()::text), 1, 6));
-    INSERT INTO public.app_orders (
-      order_no, app_id, user_id, user_email, plan_id, plan_code, plan_name,
-      amount_cents, face_value_cents, is_cash_receipt, currency, channel, status, is_gift,
-      entitlement_days, entitlement_type, external_ref, idempotency_key, note
+    IF p_create_order THEN
+      v_is_cash := (v_eff_amount > 0 AND v_channel <> 'manual_grant');
+      v_order_no := 'ORD' || to_char(now() AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISS') || UPPER(SUBSTR(md5(gen_random_uuid()::text), 1, 6));
+      INSERT INTO public.app_orders (
+        order_no, app_id, user_id, user_email, plan_id, plan_code, plan_name,
+        amount_cents, face_value_cents, list_price_cents, discount_reason, is_cash_receipt, currency, channel, status, is_gift,
+        entitlement_days, entitlement_type, external_ref, idempotency_key, note
+      ) VALUES (
+        v_order_no, p_app_id, v_user.id, v_user.email, p_plan_id, v_after_tier, v_eff_plan_name,
+        CASE WHEN v_is_cash THEN v_eff_amount ELSE 0 END, v_list_price, v_list_price, v_discount_reason, v_is_cash, v_eff_currency, v_channel,
+        'paid', (NOT v_is_cash),
+        CASE WHEN v_after_type = 'timed' THEN v_eff_days ELSE 0 END, v_after_type,
+        v_ext_ref, v_scoped_idem, COALESCE(p_note, '')
+      ) RETURNING id INTO v_order_id;
+    END IF;
+
+    INSERT INTO public.entitlement_ledger (
+      app_id, user_id, order_id, source_type, source_id, delta_days, grant_tier, grant_type, is_override,
+      before_tier, before_type, before_expires_at,
+      after_tier, after_type, after_expires_at, actor, note
     ) VALUES (
-      v_order_no, p_app_id, v_user.id, v_user.email, p_plan_id, v_after_tier, v_eff_plan_name,
-      CASE WHEN v_is_cash THEN v_eff_amount ELSE 0 END, v_eff_amount, v_is_cash, v_eff_currency, v_channel,
-      'paid', (NOT v_is_cash),
-      CASE WHEN v_after_type = 'timed' THEN v_eff_days ELSE 0 END, v_after_type,
-      v_ext_ref, v_scoped_idem, COALESCE(p_note, '')
-    ) RETURNING id INTO v_order_id;
-  END IF;
+      p_app_id, v_user.id, v_order_id,
+      CASE
+        WHEN v_after_type = 'free' THEN 'admin_reset_free'
+        WHEN p_create_order THEN 'manual_order'
+        WHEN v_is_override THEN 'admin_force_replace'
+        ELSE 'admin_grant'
+      END,
+      v_order_no,
+      CASE WHEN v_after_type = 'timed' THEN v_eff_days ELSE 0 END,
+      v_after_tier, v_after_type, v_is_override,
+      v_user.membership_tier, v_user.membership_type, v_user.membership_expires_at,
+      v_after_tier, v_after_type, v_after_exp, p_actor, COALESCE(p_note, '')
+    );
 
-  INSERT INTO public.entitlement_ledger (
-    app_id, user_id, order_id, source_type, source_id, delta_days, grant_tier, grant_type,
-    before_tier, before_type, before_expires_at,
-    after_tier, after_type, after_expires_at, actor, note
-  ) VALUES (
-    p_app_id, v_user.id, v_order_id,
-    CASE WHEN v_after_type = 'free' THEN 'admin_reset_free' WHEN p_create_order THEN 'manual_order' ELSE 'admin_grant' END,
-    v_order_no,
-    CASE WHEN v_after_type = 'timed' THEN v_eff_days ELSE 0 END,
-    v_after_tier, v_after_type,
-    v_user.membership_tier, v_user.membership_type, v_user.membership_expires_at,
-    v_after_tier, v_after_type, v_after_exp, p_actor, COALESCE(p_note, '')
-  );
+    INSERT INTO public.admin_audit_logs (admin_email, action, target_app_id, target_ref, detail)
+    VALUES (LEFT(p_actor, 160), CASE WHEN p_create_order THEN 'order.create' ELSE 'user.membership' END, p_app_id, v_user.email, format('会员 %s -> %s (%s)', v_user.membership_type, v_after_type, COALESCE(NULLIF(p_note, ''), '后台调整')));
 
-  INSERT INTO public.admin_audit_logs (admin_email, action, target_app_id, target_ref, detail)
-  VALUES (LEFT(p_actor, 160), CASE WHEN p_create_order THEN 'order.create' ELSE 'user.membership' END, p_app_id, v_user.email, format('会员 %s -> %s (%s)', v_user.membership_type, v_after_type, COALESCE(NULLIF(p_note, ''), '后台调整')));
+    v_result := jsonb_build_object(
+      'ok', true, 'order_no', v_order_no,
+      'membership', jsonb_build_object('tier', v_after_tier, 'type', v_after_type, 'expiresAt', v_after_exp)
+    );
 
-  v_result := jsonb_build_object(
-    'ok', true, 'order_no', v_order_no,
-    'membership', jsonb_build_object('tier', v_after_tier, 'type', v_after_type, 'expiresAt', v_after_exp)
-  );
-
-  IF v_idem IS NOT NULL THEN
-    INSERT INTO public.idempotency_keys (app_id, actor_scope, operation, idem_key, request_hash, response_json)
-    VALUES (p_app_id, v_actor_scope, v_op, v_idem, v_req_hash, v_result);
-  END IF;
+    IF v_idem IS NOT NULL THEN
+      INSERT INTO public.idempotency_keys (app_id, actor_scope, operation, idem_key, request_hash, response_json)
+      VALUES (p_app_id, v_actor_scope, v_op, v_idem, v_req_hash, v_result);
+    END IF;
+  EXCEPTION
+    WHEN unique_violation THEN
+      GET STACKED DIAGNOSTICS v_constraint = CONSTRAINT_NAME;
+      IF v_constraint = 'uq_app_orders_channel_extref' THEN
+        RETURN jsonb_build_object('ok', false, 'status', 409, 'error', '该渠道的外部收款凭证号已入账，请勿重复录单');
+      END IF;
+      RAISE;
+  END;
 
   RETURN v_result;
 END;
@@ -1487,7 +1682,11 @@ DECLARE
   v_user public.app_users%ROWTYPE;
   v_user_found BOOLEAN := FALSE;
   v_grant public.entitlement_ledger%ROWTYPE;
-  v_ev RECORD;
+  v_pre_rep RECORD;
+  v_post_rep RECORD;
+  v_user_eff_tier TEXT := 'free';
+  v_user_eff_type TEXT := 'free';
+  v_user_eff_exp TIMESTAMPTZ := NULL;
   v_cur_tier TEXT := 'free';
   v_cur_type TEXT := 'free';
   v_cur_exp TIMESTAMPTZ := NULL;
@@ -1505,9 +1704,17 @@ BEGIN
     SELECT * INTO v_user FROM public.app_users WHERE id = v_target_user_id FOR UPDATE;
     v_user_found := FOUND;
     IF v_user_found THEN
-      v_cur_tier := v_user.membership_tier;
-      v_cur_type := v_user.membership_type;
-      v_cur_exp := v_user.membership_expires_at;
+      v_user_eff_tier := v_user.membership_tier;
+      v_user_eff_type := v_user.membership_type;
+      v_user_eff_exp := v_user.membership_expires_at;
+      IF v_user_eff_type = 'timed' AND (v_user_eff_exp IS NULL OR v_user_eff_exp <= now()) THEN
+        v_user_eff_tier := 'free';
+        v_user_eff_type := 'free';
+        v_user_eff_exp := NULL;
+      END IF;
+      v_cur_tier := v_user_eff_tier;
+      v_cur_type := v_user_eff_type;
+      v_cur_exp := v_user_eff_exp;
     END IF;
   END IF;
 
@@ -1532,7 +1739,7 @@ BEGIN
       FROM public.entitlement_ledger
       WHERE user_id = v_user.id
         AND (order_id = v_ord.id OR source_id = v_ord.order_no)
-        AND source_type IN ('license_redeem', 'manual_order')
+        AND source_type IN ('license_redeem', 'manual_order', 'admin_force_replace')
         AND is_reversed = FALSE
       ORDER BY id DESC
       LIMIT 1
@@ -1545,58 +1752,38 @@ BEGIN
         );
       END IF;
 
+      SELECT * INTO v_pre_rep FROM public.fn_replay_user_entitlement(v_user.id);
+      IF (v_pre_rep.tier IS DISTINCT FROM v_user_eff_tier)
+         OR (v_pre_rep.mtype IS DISTINCT FROM v_user_eff_type)
+         OR ((v_pre_rep.expires_at IS NULL) IS DISTINCT FROM (v_user_eff_exp IS NULL))
+         OR (v_pre_rep.expires_at IS NOT NULL AND v_user_eff_exp IS NOT NULL AND ABS(EXTRACT(EPOCH FROM (v_pre_rep.expires_at - v_user_eff_exp))) >= 2) THEN
+        RETURN jsonb_build_object(
+          'ok', false, 'status', 409, 'needs_manual_review', true,
+          'error', '账户当前权益与有效流水重算基准存在未解释差额，已中止自动扣回，请人工核对后处理'
+        );
+      END IF;
+
       UPDATE public.entitlement_ledger
       SET is_reversed = TRUE, reversed_at = now(), reversed_by_order_id = v_ord.id
       WHERE id = v_grant.id;
 
-      v_cur_tier := 'free';
-      v_cur_type := 'free';
-      v_cur_exp := NULL;
+      SELECT * INTO v_post_rep FROM public.fn_replay_user_entitlement(v_user.id);
+      v_cur_tier := v_post_rep.tier;
+      v_cur_type := v_post_rep.mtype;
+      v_cur_exp := v_post_rep.expires_at;
 
-      FOR v_ev IN
-        SELECT source_type, grant_tier, grant_type, after_tier, after_type, delta_days, created_at
-        FROM public.entitlement_ledger
-        WHERE user_id = v_user.id
-          AND is_reversed = FALSE
-          AND source_type IN ('license_redeem', 'manual_order', 'admin_grant', 'user_create_grant', 'admin_reset_free')
-        ORDER BY created_at ASC, id ASC
-      LOOP
-        IF v_ev.source_type = 'admin_reset_free' OR COALESCE(NULLIF(v_ev.grant_type, ''), v_ev.after_type) = 'free' THEN
-          v_cur_tier := 'free';
-          v_cur_type := 'free';
-          v_cur_exp := NULL;
-        ELSIF COALESCE(NULLIF(v_ev.grant_type, ''), v_ev.after_type) = 'lifetime' THEN
-          v_cur_tier := 'lifetime';
-          v_cur_type := 'lifetime';
-          v_cur_exp := NULL;
-        ELSIF COALESCE(NULLIF(v_ev.grant_type, ''), v_ev.after_type) = 'timed' AND COALESCE(v_ev.delta_days, 0) > 0 THEN
-          IF v_cur_type <> 'lifetime' THEN
-            v_cur_exp := GREATEST(v_ev.created_at, COALESCE(v_cur_exp, v_ev.created_at)) + make_interval(days => v_ev.delta_days);
-            v_cur_tier := COALESCE(NULLIF(v_ev.grant_tier, ''), NULLIF(v_ev.after_tier, ''), 'pro');
-            IF v_cur_tier IN ('free', 'lifetime') THEN v_cur_tier := 'pro'; END IF;
-            v_cur_type := 'timed';
-          END IF;
-        END IF;
-      END LOOP;
-
-      IF v_cur_type = 'timed' AND (v_cur_exp IS NULL OR v_cur_exp <= now()) THEN
-        v_cur_tier := 'free';
-        v_cur_type := 'free';
-        v_cur_exp := NULL;
-      END IF;
-
-      v_changed := (v_user.membership_tier IS DISTINCT FROM v_cur_tier)
-                OR (v_user.membership_type IS DISTINCT FROM v_cur_type)
-                OR ((v_user.membership_expires_at IS NULL) IS DISTINCT FROM (v_cur_exp IS NULL))
-                OR (v_user.membership_expires_at IS NOT NULL AND v_cur_exp IS NOT NULL AND ABS(EXTRACT(EPOCH FROM (v_user.membership_expires_at - v_cur_exp))) >= 1);
+      v_changed := (v_user_eff_tier IS DISTINCT FROM v_cur_tier)
+                OR (v_user_eff_type IS DISTINCT FROM v_cur_type)
+                OR ((v_user_eff_exp IS NULL) IS DISTINCT FROM (v_cur_exp IS NULL))
+                OR (v_user_eff_exp IS NOT NULL AND v_cur_exp IS NOT NULL AND ABS(EXTRACT(EPOCH FROM (v_user_eff_exp - v_cur_exp))) >= 1);
 
       IF v_changed THEN
         v_actual_reversed := TRUE;
         v_rev_status := 'reversed';
-        IF v_user.membership_type = 'timed' AND v_cur_type = 'timed' AND v_user.membership_expires_at IS NOT NULL AND v_cur_exp IS NOT NULL THEN
-          v_actual_delta := -GREATEST(0, ROUND(EXTRACT(EPOCH FROM (v_user.membership_expires_at - v_cur_exp)) / 86400.0)::INTEGER);
-        ELSIF v_user.membership_type = 'timed' AND v_cur_type = 'free' AND v_user.membership_expires_at IS NOT NULL THEN
-          v_actual_delta := -GREATEST(0, CEIL(EXTRACT(EPOCH FROM GREATEST(interval '0', v_user.membership_expires_at - now())) / 86400.0)::INTEGER);
+        IF v_user_eff_type = 'timed' AND v_cur_type = 'timed' AND v_user_eff_exp IS NOT NULL AND v_cur_exp IS NOT NULL THEN
+          v_actual_delta := -GREATEST(0, ROUND(EXTRACT(EPOCH FROM (v_user_eff_exp - v_cur_exp)) / 86400.0)::INTEGER);
+        ELSIF v_user_eff_type = 'timed' AND v_cur_type = 'free' AND v_user_eff_exp IS NOT NULL THEN
+          v_actual_delta := -GREATEST(0, CEIL(EXTRACT(EPOCH FROM GREATEST(interval '0', v_user_eff_exp - now())) / 86400.0)::INTEGER);
         ELSE
           v_actual_delta := 0;
         END IF;
@@ -1718,6 +1905,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public.trg_restrict_app_delete() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.trg_restrict_user_delete() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.fn_replay_user_entitlement(UUID) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_check_rate_limit(TEXT, TEXT, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_reserve_otp_quota(TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, INTEGER) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_issue_otp_challenge(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) FROM PUBLIC, anon, authenticated;
@@ -1735,6 +1923,7 @@ REVOKE ALL ON FUNCTION public.rpc_admin_grant_membership_atomic(TEXT, UUID, TEXT
 REVOKE ALL ON FUNCTION public.rpc_admin_refund_order_atomic(UUID, BOOLEAN, TEXT, TEXT) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.rpc_admin_financial_summary(TEXT, INTEGER) FROM PUBLIC, anon, authenticated;
 
+GRANT EXECUTE ON FUNCTION public.fn_replay_user_entitlement(UUID) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_check_rate_limit(TEXT, TEXT, INTEGER, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_reserve_otp_quota(TEXT, TEXT, TEXT, TEXT, INTEGER, INTEGER, INTEGER) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_issue_otp_challenge(TEXT, TEXT, TEXT, TEXT, TEXT, TIMESTAMPTZ) TO service_role;

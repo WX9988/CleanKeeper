@@ -15,6 +15,10 @@ export const RESERVED_APP_IDS = new Set(['all', 'admin', 'api', 'hub', 'system',
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const HUB_PROXY_SECRET = (Deno.env.get('HUB_PROXY_SECRET') || '').trim();
+const REQUIRE_PROXY_SECRET = Boolean(
+  Deno.env.get('DENO_DEPLOYMENT_ID') ||
+  (Deno.env.get('REQUIRE_PROXY_SECRET') || '').trim().toLowerCase() === 'true'
+);
 const ALLOWED_ADMIN_ORIGINS = new Set(
   (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev')
     .split(',')
@@ -47,10 +51,22 @@ export function resolveCorsOrigin(request: Request, isAdminRoute: boolean): stri
   return Array.from(ALLOWED_ADMIN_ORIGINS)[0] || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev';
 }
 
-export function verifyProxyOrigin(request: Request): boolean {
-  if (!HUB_PROXY_SECRET) return true;
+export function verifyProxyOrigin(
+  request: Request,
+  settings?: any
+): { ok: true } | { ok: false; status: number; error: string } {
+  const effectiveSecret = HUB_PROXY_SECRET || String(settings?.proxy_secret || '').trim();
+  if (!effectiveSecret) {
+    if (REQUIRE_PROXY_SECRET && settings !== undefined) {
+      return { ok: false, status: 503, error: '服务端未配置代理来源密钥，已暂停对外服务' };
+    }
+    return { ok: true };
+  }
   const provided = request.headers.get('X-CK-Proxy-Secret') || '';
-  return timingSafeEq(provided, HUB_PROXY_SECRET);
+  if (!timingSafeEq(provided, effectiveSecret)) {
+    return { ok: false, status: 403, error: '非法来源访问' };
+  }
+  return { ok: true };
 }
 
 export function escHtml(s: unknown): string {
@@ -305,37 +321,55 @@ export async function verifyAdminSession(token: string, settings: any): Promise<
   return { ok: true, email, sessionId: row.id };
 }
 
-export async function sbFetch(pathWithQuery: string, options: { method?: string; body?: unknown; prefer?: string } = {}) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathWithQuery}`, {
-    method: options.method || 'GET',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SERVICE_KEY,
-      Authorization: `Bearer ${SERVICE_KEY}`,
-      Prefer: options.prefer || 'return=representation',
-    },
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-  const text = await res.text();
-  let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { ok: res.ok, status: res.status, data };
+export async function sbFetch(pathWithQuery: string, options: { method?: string; body?: unknown; prefer?: string; timeoutMs?: number } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), options.timeoutMs || 6000);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/${pathWithQuery}`, {
+      method: options.method || 'GET',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SERVICE_KEY,
+        Authorization: `Bearer ${SERVICE_KEY}`,
+        Prefer: options.prefer || 'return=representation',
+      },
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+    const text = await res.text();
+    let data: any = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 503, data: { error: 'upstream_transport_error' } };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-export async function sbRpc(fnName: string, params: Record<string, unknown>) {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      apikey: SERVICE_KEY,
-      Authorization: `Bearer ${SERVICE_KEY}`,
-    },
-    body: JSON.stringify(params),
-  });
-  const text = await res.text();
-  let data: any = null;
-  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
-  return { ok: res.ok, status: res.status, data };
+export async function sbRpc(fnName: string, params: Record<string, unknown>, timeoutMs = 6000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(fnName)}`, {
+      method: 'POST',
+      signal: ctrl.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: SERVICE_KEY,
+        Authorization: `Bearer ${SERVICE_KEY}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const text = await res.text();
+    let data: any = null;
+    try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 503, data: { error: 'upstream_transport_error' } };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function requireRateLimit(
@@ -457,17 +491,23 @@ export async function verifyHumanCaptcha(
   if (remoteIp) form.set('remoteip', remoteIp);
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 5000);
     const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body: form, signal: ctrl.signal });
     clearTimeout(timer);
     if (!res.ok) return { ok: false, status: 502, error: '人机验证服务响应异常，请重试' };
     const out = await res.json();
     if (!out || out.success !== true) return { ok: false, status: 400, error: '人机验证未通过或已过期，请重新验证' };
-    if (out.hostname && ALLOWED_TURNSTILE_HOSTS.size > 0 && !ALLOWED_TURNSTILE_HOSTS.has(String(out.hostname).toLowerCase())) {
-      return { ok: false, status: 400, error: '人机验证来源站点不匹配' };
+    if (ALLOWED_TURNSTILE_HOSTS.size > 0) {
+      const host = typeof out.hostname === 'string' ? out.hostname.trim().toLowerCase() : '';
+      if (!host || !ALLOWED_TURNSTILE_HOSTS.has(host)) {
+        return { ok: false, status: 400, error: '人机验证来源站点缺失或不匹配' };
+      }
     }
-    if (out.action && expectedAction && String(out.action) !== expectedAction) {
-      return { ok: false, status: 400, error: '人机验证场景不匹配，请重试' };
+    if (expectedAction) {
+      const act = typeof out.action === 'string' ? out.action.trim() : '';
+      if (!act || act !== expectedAction) {
+        return { ok: false, status: 400, error: '人机验证场景缺失或不匹配，请重试' };
+      }
     }
     return { ok: true };
   } catch {
@@ -550,7 +590,7 @@ export async function sendBrandedEmail(
 
   try {
     const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 8000);
+    const timer = setTimeout(() => ctrl.abort(), 7000);
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
