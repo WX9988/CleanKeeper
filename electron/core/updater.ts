@@ -47,17 +47,29 @@ export function getAppMeta(): AppMetaInfo {
   };
 }
 
+function safeHttpsUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return null;
+    return u.href;
+  } catch {
+    return null;
+  }
+}
+
 export async function checkForUpdates(): Promise<UpdateCheckResult> {
   const checkedAt = new Date().toLocaleTimeString();
   const { version: currentVersion, repoSlug, repoUrl } = readPackageMeta();
+  const fallbackReleasePage = repoUrl ? `${repoUrl}/releases` : null;
 
   const remote = await fetchRemoteAppConfig(true);
   if (remote && remote.latestVersion) {
     const latestVersion = remote.latestVersion.replace(/^v/i, '');
     const dlUrl =
       process.platform === 'darwin'
-        ? remote.macDownloadUrl || remote.winDownloadUrl || (repoUrl ? `${repoUrl}/releases` : null)
-        : remote.winDownloadUrl || remote.macDownloadUrl || (repoUrl ? `${repoUrl}/releases` : null);
+        ? safeHttpsUrl(remote.macDownloadUrl) || fallbackReleasePage
+        : safeHttpsUrl(remote.winDownloadUrl) || fallbackReleasePage;
     if (compareSemver(latestVersion, currentVersion) > 0) {
       return {
         status: 'update_available',

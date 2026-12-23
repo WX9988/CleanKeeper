@@ -1,136 +1,241 @@
-create extension if not exists pgcrypto;
+CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
-create table if not exists public.admin_emails (
-  email text primary key,
-  created_at timestamptz not null default now()
+CREATE TABLE IF NOT EXISTS public.hub_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  admin_email TEXT NOT NULL,
+  admin_password_salt TEXT NOT NULL,
+  admin_password_hash TEXT NOT NULL,
+  admin_jwt_secret TEXT NOT NULL,
+  admin_token_version INTEGER NOT NULL DEFAULT 1,
+  turnstile_site_key TEXT NOT NULL DEFAULT '',
+  turnstile_secret_key TEXT NOT NULL DEFAULT '',
+  default_sender_email TEXT NOT NULL DEFAULT '',
+  default_resend_api_key TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-create table if not exists public.app_configs (
-  app_id text primary key,
-  app_name text not null,
-  brand_subtitle text not null default '',
-  sender_name text not null default '',
-  sender_email text not null default '',
-  resend_api_key text not null default '',
-  signup_subject text not null default '',
-  signup_html text not null default '',
-  reset_subject text not null default '',
-  reset_html text not null default '',
-  otp_cooldown_sec int not null default 60,
-  otp_hourly_limit int not null default 5,
-  turnstile_enabled boolean not null default true,
-  allow_disposable_email boolean not null default false,
-  latest_version text not null default '1.0.0',
-  win_download_url text not null default '',
-  mac_download_url text not null default '',
-  release_notes text not null default '',
-  community_title text not null default '高质量 AI 资源交流社群',
-  community_slogan text not null default '一起迈向无限可能的 AI 时代',
-  community_qr_url text not null default '',
-  announcement_enabled boolean not null default false,
-  announcement_title text not null default '',
-  announcement_body text not null default '',
-  updated_at timestamptz not null default now(),
-  created_at timestamptz not null default now()
+CREATE TABLE IF NOT EXISTS public.app_configs (
+  app_id TEXT PRIMARY KEY,
+  app_name TEXT NOT NULL,
+  brand_subtitle TEXT NOT NULL DEFAULT '',
+  app_icon_url TEXT NOT NULL DEFAULT '',
+  github_repo TEXT NOT NULL DEFAULT '',
+  is_archived BOOLEAN NOT NULL DEFAULT FALSE,
+  billing_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  billing_currency TEXT NOT NULL DEFAULT 'CNY',
+  sender_name TEXT NOT NULL DEFAULT '',
+  sender_email TEXT NOT NULL DEFAULT '',
+  resend_api_key TEXT NOT NULL DEFAULT '',
+  signup_subject TEXT NOT NULL DEFAULT '[CleanKeeper] 邮箱安全验证',
+  signup_html TEXT NOT NULL DEFAULT '',
+  reset_subject TEXT NOT NULL DEFAULT '[CleanKeeper] 重置登录密码验证',
+  reset_html TEXT NOT NULL DEFAULT '',
+  otp_cooldown_sec INTEGER NOT NULL DEFAULT 60,
+  otp_hourly_limit INTEGER NOT NULL DEFAULT 5,
+  turnstile_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  allow_disposable_email BOOLEAN NOT NULL DEFAULT FALSE,
+  latest_version TEXT NOT NULL DEFAULT '1.0.0',
+  win_download_url TEXT NOT NULL DEFAULT '',
+  mac_download_url TEXT NOT NULL DEFAULT '',
+  release_notes TEXT NOT NULL DEFAULT '',
+  community_title TEXT NOT NULL DEFAULT '',
+  community_slogan TEXT NOT NULL DEFAULT '',
+  community_qr_url TEXT NOT NULL DEFAULT '',
+  announcement_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  announcement_title TEXT NOT NULL DEFAULT '',
+  announcement_body TEXT NOT NULL DEFAULT '',
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-create table if not exists public.app_users (
-  id uuid primary key default gen_random_uuid(),
-  app_id text not null references public.app_configs(app_id) on delete cascade,
-  email text not null,
-  display_name text not null default '',
-  avatar_id text not null default 'dario',
-  password_salt text not null,
-  password_hash text not null,
-  created_at timestamptz not null default now(),
-  last_login_at timestamptz not null default now(),
-  unique (app_id, email)
+CREATE TABLE IF NOT EXISTS public.app_users (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  avatar_id TEXT NOT NULL DEFAULT 'dario',
+  password_salt TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  session_version INTEGER NOT NULL DEFAULT 1,
+  is_banned BOOLEAN NOT NULL DEFAULT FALSE,
+  ban_reason TEXT NOT NULL DEFAULT '',
+  admin_note TEXT NOT NULL DEFAULT '',
+  membership_tier TEXT NOT NULL DEFAULT 'free',
+  membership_type TEXT NOT NULL DEFAULT 'free',
+  membership_expires_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  last_login_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (app_id, email),
+  CONSTRAINT chk_app_users_membership_type CHECK (membership_type IN ('free', 'timed', 'lifetime') AND (membership_type <> 'timed' OR membership_expires_at IS NOT NULL))
 );
 
-create table if not exists public.app_otps (
-  id bigserial primary key,
-  app_id text not null references public.app_configs(app_id) on delete cascade,
-  email text not null,
-  purpose text not null check (purpose in ('signup', 'reset')),
-  code_salt text not null,
-  code_hash text not null,
-  attempts int not null default 0,
-  expires_at timestamptz not null,
-  created_at timestamptz not null default now()
+CREATE TABLE IF NOT EXISTS public.user_sessions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  session_version INTEGER NOT NULL DEFAULT 1,
+  device_id TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  revoked_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-create table if not exists public.app_telemetry (
-  id bigserial primary key,
-  app_id text not null references public.app_configs(app_id) on delete cascade,
-  install_id text not null,
-  event_name text not null check (event_name in ('app_open', 'signup', 'login')),
-  platform text not null default 'unknown',
-  app_version text not null default '1.0.0',
-  user_email text,
-  created_at timestamptz not null default now()
+CREATE TABLE IF NOT EXISTS public.app_otps (
+  id BIGSERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  code_salt TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 5,
+  consumed_at TIMESTAMPTZ,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-create index if not exists idx_app_users_app_created on public.app_users (app_id, created_at desc);
-create index if not exists idx_app_otps_lookup on public.app_otps (app_id, email, purpose, created_at desc);
-create index if not exists idx_app_telemetry_app_time on public.app_telemetry (app_id, created_at desc);
-create index if not exists idx_app_telemetry_install_time on public.app_telemetry (install_id, created_at desc);
+CREATE TABLE IF NOT EXISTS public.otp_send_logs (
+  id BIGSERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  email TEXT NOT NULL,
+  purpose TEXT NOT NULL,
+  remote_ip TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'reserved',
+  provider_message_id TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-insert into public.app_configs (
-  app_id,
-  app_name,
-  brand_subtitle,
-  sender_name,
-  signup_subject,
-  reset_subject,
-  latest_version,
-  community_title,
-  community_slogan,
-  community_qr_url
-)
-values
-  (
-    'cleankeeper',
-    'CleanKeeper',
-    '开源跨平台网络纯净守护与防封熔断工具',
-    'CleanKeeper 安全验证',
-    '[CleanKeeper] 你的邮箱验证码：{{CODE}}',
-    '[CleanKeeper] 重置密码验证码：{{CODE}}',
-    '1.0.0',
-    '高质量 AI 资源交流社群',
-    '一起迈向无限可能的 AI 时代',
-    '/assets/community-qr.png'
-  ),
-  (
-    'lingxi',
-    '灵犀提词',
-    '免费开源桌面直播与口播提词器',
-    '灵犀提词 安全验证',
-    '[灵犀提词] 你的邮箱验证码：{{CODE}}',
-    '[灵犀提词] 重置密码验证码：{{CODE}}',
-    '1.0.0',
-    '直播与口播创作者交流社群',
-    '让每一次镜头表达都从容自然',
-    ''
-  )
-on conflict (app_id) do nothing;
+CREATE TABLE IF NOT EXISTS public.rate_limit_events (
+  id BIGSERIAL PRIMARY KEY,
+  scope TEXT NOT NULL,
+  bucket_key TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-alter table public.admin_emails enable row level security;
-alter table public.app_configs enable row level security;
-alter table public.app_users enable row level security;
-alter table public.app_otps enable row level security;
-alter table public.app_telemetry enable row level security;
+CREATE TABLE IF NOT EXISTS public.app_telemetry (
+  id BIGSERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  install_id TEXT NOT NULL,
+  event_name TEXT NOT NULL,
+  platform TEXT NOT NULL DEFAULT 'unknown',
+  app_version TEXT NOT NULL DEFAULT '1.0.0',
+  user_email TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-drop policy if exists "Deny direct public access to admin_emails" on public.admin_emails;
-create policy "Deny direct public access to admin_emails" on public.admin_emails for all to anon, authenticated using (false);
+CREATE TABLE IF NOT EXISTS public.app_plans (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  plan_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  entitlement_type TEXT NOT NULL DEFAULT 'timed',
+  price_cents INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  duration_days INTEGER NOT NULL DEFAULT 30,
+  features JSONB NOT NULL DEFAULT '[]'::jsonb,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (app_id, plan_code),
+  CONSTRAINT chk_app_plans_valid CHECK (plan_code <> 'free' AND entitlement_type IN ('timed', 'lifetime') AND ((entitlement_type = 'lifetime' AND duration_days = 0) OR (entitlement_type = 'timed' AND duration_days > 0)))
+);
 
-drop policy if exists "Deny direct public access to app_configs" on public.app_configs;
-create policy "Deny direct public access to app_configs" on public.app_configs for all to anon, authenticated using (false);
+CREATE TABLE IF NOT EXISTS public.app_license_keys (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  code TEXT NOT NULL UNIQUE,
+  plan_code TEXT NOT NULL DEFAULT 'pro',
+  plan_name TEXT NOT NULL DEFAULT '专业会员',
+  entitlement_type TEXT NOT NULL DEFAULT 'timed',
+  duration_days INTEGER NOT NULL DEFAULT 30,
+  price_cents INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  is_gift BOOLEAN NOT NULL DEFAULT FALSE,
+  batch_note TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'unused',
+  redeemed_by_email TEXT,
+  redeemed_by_user_id UUID REFERENCES public.app_users(id) ON DELETE SET NULL,
+  redeemed_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT chk_app_license_keys_valid CHECK (plan_code <> 'free' AND status IN ('unused', 'redeemed', 'revoked') AND entitlement_type IN ('timed', 'lifetime') AND ((entitlement_type = 'lifetime' AND duration_days = 0) OR (entitlement_type = 'timed' AND duration_days > 0)))
+);
 
-drop policy if exists "Deny direct public access to app_users" on public.app_users;
-create policy "Deny direct public access to app_users" on public.app_users for all to anon, authenticated using (false);
+CREATE TABLE IF NOT EXISTS public.app_orders (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  order_no TEXT NOT NULL UNIQUE,
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE CASCADE,
+  user_id UUID REFERENCES public.app_users(id) ON DELETE SET NULL,
+  user_email TEXT NOT NULL,
+  plan_code TEXT NOT NULL,
+  plan_name TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'CNY',
+  channel TEXT NOT NULL DEFAULT 'license_key',
+  status TEXT NOT NULL DEFAULT 'paid',
+  is_gift BOOLEAN NOT NULL DEFAULT FALSE,
+  entitlement_days INTEGER NOT NULL DEFAULT 0,
+  entitlement_type TEXT NOT NULL DEFAULT 'timed',
+  license_code TEXT,
+  license_key_id UUID REFERENCES public.app_license_keys(id) ON DELETE SET NULL,
+  external_ref TEXT NOT NULL DEFAULT '',
+  idempotency_key TEXT,
+  refunded_at TIMESTAMPTZ,
+  reversed_entitlement BOOLEAN NOT NULL DEFAULT FALSE,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-drop policy if exists "Deny direct public access to app_otps" on public.app_otps;
-create policy "Deny direct public access to app_otps" on public.app_otps for all to anon, authenticated using (false);
+CREATE TABLE IF NOT EXISTS public.entitlement_ledger (
+  id BIGSERIAL PRIMARY KEY,
+  app_id TEXT NOT NULL,
+  user_id UUID NOT NULL REFERENCES public.app_users(id) ON DELETE CASCADE,
+  source_type TEXT NOT NULL,
+  source_id TEXT NOT NULL DEFAULT '',
+  delta_days INTEGER NOT NULL DEFAULT 0,
+  before_tier TEXT NOT NULL,
+  before_type TEXT NOT NULL,
+  before_expires_at TIMESTAMPTZ,
+  after_tier TEXT NOT NULL,
+  after_type TEXT NOT NULL,
+  after_expires_at TIMESTAMPTZ,
+  actor TEXT NOT NULL DEFAULT '',
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 
-drop policy if exists "Deny direct public access to app_telemetry" on public.app_telemetry;
-create policy "Deny direct public access to app_telemetry" on public.app_telemetry for all to anon, authenticated using (false);
+CREATE TABLE IF NOT EXISTS public.admin_audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  admin_email TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target_app_id TEXT NOT NULL DEFAULT '',
+  target_ref TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_app_orders_license_key_id ON public.app_orders (license_key_id) WHERE license_key_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_app_orders_app_idempotency ON public.app_orders (app_id, idempotency_key) WHERE idempotency_key IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON public.user_sessions (user_id, revoked_at);
+CREATE INDEX IF NOT EXISTS idx_otp_send_logs_email ON public.otp_send_logs (app_id, email, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_rate_limit_scope_bucket ON public.rate_limit_events (scope, bucket_key, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_entitlement_ledger_user ON public.entitlement_ledger (user_id, created_at DESC);
+
+ALTER TABLE public.hub_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_configs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.user_sessions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_otps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.otp_send_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.rate_limit_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_telemetry ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_plans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_license_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_orders ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.entitlement_ledger ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.admin_audit_logs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;

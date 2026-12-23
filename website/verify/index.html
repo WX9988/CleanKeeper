@@ -33,12 +33,24 @@
     (function () {
       const params = new URLSearchParams(window.location.search);
       const cfg = window.CK_SITE_CONFIG || {};
-      const sitekey = (params.get('sitekey') || params.get('siteKey') || cfg.turnstileSiteKey || '').trim();
+      const rawKey = (params.get('sitekey') || params.get('siteKey') || cfg.turnstileSiteKey || '').trim();
+      const sitekey = /^[0-9a-zA-Z_-]{8,64}$/.test(rawKey) ? rawKey : String(cfg.turnstileSiteKey || '').trim();
+      const reqId = (params.get('reqId') || '').trim().slice(0, 64);
       const statusEl = document.getElementById('status-msg');
+      const targetOrigin = window.location.origin;
+
+      function notifyParent(payload) {
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage({ ...payload, reqId }, targetOrigin);
+          }
+        } catch (_) {}
+      }
 
       if (!sitekey) {
         statusEl.style.display = 'block';
         statusEl.textContent = '等待绑定 Cloudflare Turnstile Site Key';
+        notifyParent({ type: '__CK_TURNSTILE_ERROR__', error: 'missing_sitekey' });
         return;
       }
 
@@ -51,18 +63,15 @@
           size: 'flexible',
           callback: function (token) {
             console.log('__CK_TURNSTILE__:' + token);
-            try {
-              window.parent.postMessage({ type: '__CK_TURNSTILE__', token: token }, '*');
-            } catch (_) {}
+            notifyParent({ type: '__CK_TURNSTILE__', token: token });
           },
           'expired-callback': function () {
             console.log('__CK_TURNSTILE_EXPIRED__');
-            try {
-              window.parent.postMessage({ type: '__CK_TURNSTILE_EXPIRED__' }, '*');
-            } catch (_) {}
+            notifyParent({ type: '__CK_TURNSTILE_EXPIRED__' });
           },
           'error-callback': function () {
             console.log('__CK_TURNSTILE_EXPIRED__');
+            notifyParent({ type: '__CK_TURNSTILE_EXPIRED__', error: 'challenge_failed' });
           }
         });
       };
@@ -74,6 +83,7 @@
       script.onerror = function () {
         statusEl.style.display = 'block';
         statusEl.textContent = 'Cloudflare Turnstile 加载失败，请检查网络连接';
+        notifyParent({ type: '__CK_TURNSTILE_EXPIRED__', error: 'script_load_failed' });
       };
       document.head.appendChild(script);
     })();

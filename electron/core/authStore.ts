@@ -1,14 +1,17 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { app } from 'electron';
+import { app, safeStorage } from 'electron';
 import { AuthResult, SendOtpResult, UserSession } from '../types';
 import {
   cloudLoginPassword,
+  cloudLogoutSession,
   cloudSendResetOtp,
   cloudSendSignupOtp,
   cloudSendTelemetry,
+  cloudUpdateProfile,
   cloudVerifyResetPassword,
+  cloudVerifySession,
   cloudVerifySignupOtp,
   isCloudAuthConfigured,
 } from './cloudConfig';
@@ -26,6 +29,7 @@ interface StoredAccount {
 interface AuthDatabase {
   accounts: StoredAccount[];
   session: UserSession | null;
+  sessionTokenEnc?: string;
 }
 
 interface PendingOtp {
@@ -75,6 +79,31 @@ export class AuthStore {
     this.db = this.load();
   }
 
+  private encryptToken(raw?: string): string | undefined {
+    if (!raw) return undefined;
+    try {
+      if (safeStorage.isEncryptionAvailable()) {
+        return 'enc:' + safeStorage.encryptString(raw).toString('base64');
+      }
+    } catch {
+    }
+    return 'raw:' + Buffer.from(raw, 'utf-8').toString('base64');
+  }
+
+  private decryptToken(stored?: string): string {
+    if (!stored) return '';
+    try {
+      if (stored.startsWith('enc:') && safeStorage.isEncryptionAvailable()) {
+        return safeStorage.decryptString(Buffer.from(stored.slice(4), 'base64'));
+      }
+      if (stored.startsWith('raw:')) {
+        return Buffer.from(stored.slice(4), 'base64').toString('utf-8');
+      }
+    } catch {
+    }
+    return '';
+  }
+
   private load(): AuthDatabase {
     try {
       if (fs.existsSync(this.filePath)) {
@@ -95,6 +124,7 @@ export class AuthStore {
               }))
             : [],
           session,
+          sessionTokenEnc: parsed.sessionTokenEnc,
         };
       }
     } catch {
@@ -111,6 +141,19 @@ export class AuthStore {
   }
 
   getSession(): UserSession | null {
+    const token = this.decryptToken(this.db.sessionTokenEnc);
+    if (this.db.session && token) {
+      void cloudVerifySession(token).then((check) => {
+        if (check.revoked) {
+          this.db.session = null;
+          this.db.sessionTokenEnc = undefined;
+          this.persist();
+        } else if (check.session && this.db.session) {
+          this.db.session = { ...this.db.session, ...check.session };
+          this.persist();
+        }
+      });
+    }
     return this.db.session;
   }
 
@@ -222,9 +265,10 @@ export class AuthStore {
       if (res.ok && res.session) {
         this.pendingOtps.delete(email);
         this.db.session = res.session;
+        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
         this.persist();
       }
-      return res;
+      return { ok: res.ok, session: res.session, error: res.error };
     }
 
     if (this.db.accounts.some((a) => a.email === email)) {
@@ -293,9 +337,10 @@ export class AuthStore {
       const res = await cloudLoginPassword(email, password, captchaToken);
       if (res.ok && res.session) {
         this.db.session = res.session;
+        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
         this.persist();
       }
-      return res;
+      return { ok: res.ok, session: res.session, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -408,9 +453,10 @@ export class AuthStore {
       if (res.ok && res.session) {
         this.pendingResetOtps.delete(email);
         this.db.session = res.session;
+        this.db.sessionTokenEnc = this.encryptToken(res.sessionToken);
         this.persist();
       }
-      return res;
+      return { ok: res.ok, session: res.session, error: res.error };
     }
 
     const account = this.db.accounts.find((a) => a.email === email);
@@ -481,12 +527,17 @@ export class AuthStore {
         acc.avatarId = nextAvatar;
       }
     }
+    const token = this.decryptToken(this.db.sessionTokenEnc);
+    if (token) void cloudUpdateProfile(token, displayName, nextAvatar);
     this.persist();
     return this.db.session;
   }
 
   logout(): null {
+    const token = this.decryptToken(this.db.sessionTokenEnc);
+    if (token) void cloudLogoutSession(token);
     this.db.session = null;
+    this.db.sessionTokenEnc = undefined;
     this.persist();
     return null;
   }

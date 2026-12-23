@@ -32,16 +32,21 @@ export interface DiscoveredApp {
 }
 
 export interface UserSession {
+  userId?: string;
   email: string;
   displayName: string;
   avatarId: string;
   isGuest: boolean;
+  membershipTier?: string;
+  membershipType?: string;
+  membershipExpiresAt?: string | null;
   loggedInAt: string;
 }
 
 export interface AuthResult {
   ok: boolean;
   session?: UserSession;
+  sessionToken?: string;
   error?: string;
 }
 

@@ -63,7 +63,7 @@ export function isCloudAuthConfigured(): boolean {
 }
 
 export function getAuthClientConfig(): AuthClientConfig {
-  const siteKey = CLOUD_CONFIG.turnstileSiteKey.trim() || cachedTurnstileSiteKey;
+  const siteKey = cachedTurnstileSiteKey || CLOUD_CONFIG.turnstileSiteKey.trim();
   const verifyUrl =
     CLOUD_CONFIG.turnstileVerifyUrl.trim() ||
     (CLOUD_CONFIG.hubUrl ? `${CLOUD_CONFIG.hubUrl}/verify/` : '');
@@ -93,15 +93,18 @@ function getAnonymousInstallId(): string {
 async function hubRequest<T = Record<string, any>>(
   endpoint: string,
   body?: Record<string, unknown>,
-  method: 'GET' | 'POST' = 'POST'
+  method: 'GET' | 'POST' | 'PATCH' = 'POST',
+  bearerToken?: string
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (bearerToken) headers.Authorization = `Bearer ${bearerToken}`;
     const res = await fetch(`${CLOUD_CONFIG.hubUrl}${endpoint}`, {
       method,
       signal: controller.signal,
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: method === 'GET' ? undefined : JSON.stringify(body || {}),
     });
     const text = await res.text();
@@ -272,7 +275,11 @@ export async function cloudVerifySignupOtp(
     if (!res.ok || !res.data?.ok || !res.data?.session) {
       return { ok: false, error: String(res.data?.error || '注册失败，请重试') };
     }
-    return { ok: true, session: res.data.session as UserSession };
+    return {
+      ok: true,
+      session: res.data.session as UserSession,
+      sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+    };
   }
 
   const res = await supabaseRequest('/auth/v1/verify', {
@@ -364,7 +371,11 @@ export async function cloudVerifyResetPassword(
     if (!res.ok || !res.data?.ok || !res.data?.session) {
       return { ok: false, error: String(res.data?.error || '重置失败，请重试') };
     }
-    return { ok: true, session: res.data.session as UserSession };
+    return {
+      ok: true,
+      session: res.data.session as UserSession,
+      sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+    };
   }
 
   const verifyRes = await supabaseRequest('/auth/v1/verify', {
@@ -425,7 +436,11 @@ export async function cloudLoginPassword(
     if (!res.ok || !res.data?.ok || !res.data?.session) {
       return { ok: false, error: String(res.data?.error || '邮箱或密码错误') };
     }
-    return { ok: true, session: res.data.session as UserSession };
+    return {
+      ok: true,
+      session: res.data.session as UserSession,
+      sessionToken: typeof res.data.token === 'string' ? res.data.token : undefined,
+    };
   }
 
   const payload: Record<string, unknown> = { email, password };
@@ -460,22 +475,57 @@ export async function cloudLoginPassword(
   return { ok: true, session };
 }
 
+export async function cloudVerifySession(
+  token: string
+): Promise<{ valid: boolean; revoked?: boolean; session?: UserSession }> {
+  if (!isHubConfigured() || !token) return { valid: true };
+  const res = await hubRequest<{ ok?: boolean; session?: UserSession }>(
+    `/api/auth/me?app_id=${encodeURIComponent(CLOUD_CONFIG.appId)}`,
+    undefined,
+    'GET',
+    token
+  );
+  if (res.status === 401 || res.status === 403) return { valid: false, revoked: true };
+  if (res.ok && res.data?.ok && res.data.session) return { valid: true, session: res.data.session };
+  return { valid: true };
+}
+
+export async function cloudLogoutSession(token: string): Promise<void> {
+  if (!isHubConfigured() || !token) return;
+  try {
+    await hubRequest('/api/auth/logout', {}, 'POST', token);
+  } catch {
+  }
+}
+
+export async function cloudUpdateProfile(
+  token: string,
+  displayName: string,
+  avatarId: string
+): Promise<void> {
+  if (!isHubConfigured() || !token) return;
+  try {
+    await hubRequest('/api/auth/profile', { display_name: displayName, avatar_id: avatarId }, 'PATCH', token);
+  } catch {
+  }
+}
+
 export async function cloudSendTelemetry(
   event: 'app_open' | 'signup' | 'login',
-  session?: UserSession | null,
+  _session?: UserSession | null,
   accessToken?: string
 ): Promise<void> {
   if (!isCloudAuthConfigured()) return;
   const payload = {
     app_id: CLOUD_CONFIG.appId,
     install_id: getAnonymousInstallId(),
-    event_name: event,
+    event_name: 'app_open',
     platform: process.platform,
     app_version: app.getVersion() || '1.0.0',
-    user_email: session?.email || null,
   };
   try {
     if (isHubConfigured()) {
+      if (event !== 'app_open') return;
       await hubRequest('/api/telemetry', payload, 'POST');
     } else {
       await supabaseRequest('/rest/v1/app_telemetry', payload, accessToken);

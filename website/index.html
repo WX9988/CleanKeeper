@@ -6,6 +6,7 @@
   <title>CleanKeeper — 开源网络纯净守护与防封熔断平台</title>
   <link rel="icon" type="image/png" href="./assets/logo.png" />
   <script src="./config.js"></script>
+  <noscript><style>.reveal{opacity:1!important;transform:none!important}</style></noscript>
   <style>
     :root {
       --bg: #ffffff;
@@ -901,8 +902,7 @@
         </nav>
       </div>
       <div class="nav-r">
-        <a href="./admin/" class="pill pill-soft">管理中台 ↗</a>
-        <a href="#download" class="pill pill-black">下载 ↓</a>
+        <a href="#download" class="pill pill-black">免费下载 ↓</a>
       </div>
     </div>
     <div id="announceBar" class="announce">
@@ -1238,22 +1238,26 @@
     (function initScrollScale() {
       const card = document.getElementById('killStage');
       if (!card) return;
-      let curScale = 0.94;
+      const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      if (reduced) { card.style.transform = 'scale(1)'; return; }
+      let curScale = 0.96, raf = 0;
       card.addEventListener('mousemove', (e) => {
         const r = card.getBoundingClientRect();
         card.style.setProperty('--mx', ((e.clientX - r.left) / r.width * 100).toFixed(1) + '%');
         card.style.setProperty('--my', ((e.clientY - r.top) / r.height * 100).toFixed(1) + '%');
       }, { passive: true });
-      function tick() {
+      function update() {
+        raf = 0;
         const rect = card.getBoundingClientRect();
         const vh = window.innerHeight || 800;
         const progress = Math.max(0, Math.min(1, (vh - rect.top) / (vh * 0.65)));
-        const target = 0.935 + progress * 0.065;
-        curScale += (target - curScale) * 0.12;
+        const target = 0.94 + progress * 0.06;
+        curScale += (target - curScale) * 0.2;
         card.style.transform = 'scale(' + curScale.toFixed(4) + ')';
-        requestAnimationFrame(tick);
+        if (Math.abs(target - curScale) > 0.001) raf = requestAnimationFrame(update);
       }
-      requestAnimationFrame(tick);
+      window.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(update); }, { passive: true });
+      update();
     })();
 
     (function initHeroPhysics() {
@@ -1306,7 +1310,11 @@
       setup();
       window.addEventListener('resize', setup);
 
+      let heroVisible = true;
+      new IntersectionObserver((es) => { heroVisible = es[0]?.isIntersecting !== false; }, { threshold: 0.01 }).observe(canvas.parentElement);
+
       function render(t) {
+        if (!heroVisible || document.hidden) { requestAnimationFrame(render); return; }
         ctx.clearRect(0, 0, w, h);
         const cx = w * 0.5, cy = h * 0.48;
         const rx = Math.max(w * 0.52, 420);
@@ -1446,7 +1454,11 @@
         setTripped(!tripped);
       }, 4800);
 
+      let stageVisible = false;
+      new IntersectionObserver((es) => { stageVisible = es[0]?.isIntersecting === true; }, { threshold: 0.01 }).observe(stage);
+
       function drawLoop(ts) {
+        if (!stageVisible || document.hidden) { requestAnimationFrame(drawLoop); return; }
         const fw = flowCanvas.clientWidth;
         const fh = flowCanvas.clientHeight;
         fctx.clearRect(0, 0, fw, fh);
@@ -1690,7 +1702,10 @@
       }
       resize();
       window.addEventListener('resize', resize);
+      let starsVisible = false;
+      new IntersectionObserver((es) => { starsVisible = es[0]?.isIntersecting === true; }, { threshold: 0.01 }).observe(canvas.parentElement);
       function loop(t) {
+        if (!starsVisible || document.hidden) { requestAnimationFrame(loop); return; }
         ctx.clearRect(0, 0, w, h);
         for (const s of stars) {
           s.y -= s.sp;
@@ -1708,11 +1723,29 @@
 
     (async function syncLive() {
       const repo = ((window.CK_SITE_CONFIG && window.CK_SITE_CONFIG.githubRepo) || 'WX9988/CleanKeeper').trim();
-      const setLinks = (winUrl, macUrl, tag) => {
-        if (winUrl) { document.getElementById('heroWin').href = winUrl; document.getElementById('bottomWin').href = winUrl; }
-        if (macUrl) { document.getElementById('heroMac').href = macUrl; document.getElementById('bottomMac').href = macUrl; }
-        if (tag) document.getElementById('announceText').textContent = 'CleanKeeper ' + tag + ' 正式开源发布 · Windows 与 macOS 双端免费下载';
+      const safeUrl = (u) => {
+        if (!u) return '';
+        try {
+          const parsed = new URL(u, window.location.origin);
+          if (parsed.protocol !== 'https:') return '';
+          if (parsed.origin === window.location.origin || parsed.hostname === 'github.com' || parsed.hostname.endsWith('.githubusercontent.com')) return parsed.href;
+        } catch (_) {}
+        return '';
       };
+      const cmpVer = (a, b) => {
+        const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+        const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+        for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+        return 0;
+      };
+      const setLinks = (winUrl, macUrl, tag) => {
+        const sw = safeUrl(winUrl), sm = safeUrl(macUrl);
+        if (sw) { document.getElementById('heroWin').href = sw; document.getElementById('bottomWin').href = sw; }
+        if (sm) { document.getElementById('heroMac').href = sm; document.getElementById('bottomMac').href = sm; }
+        if (tag && !hubAnnounced) document.getElementById('announceText').textContent = 'CleanKeeper ' + tag + ' 正式开源发布 · Windows 与 macOS 双端免费下载';
+      };
+
+      let hubVer = '', hubWin = '', hubMac = '', hubAnnounced = false;
       try {
         const r = await fetch('/api/app-config?app_id=cleankeeper');
         if (r.ok) {
@@ -1720,19 +1753,34 @@
           const c = d.config || {};
           if (c.community_title) document.getElementById('commTitle').textContent = c.community_title;
           if (c.community_slogan) document.getElementById('commSlogan').textContent = c.community_slogan;
-          if (c.community_qr_url) document.getElementById('commQrImg').src = c.community_qr_url;
-          setLinks(c.win_download_url, c.mac_download_url, c.latest_version ? 'v' + c.latest_version.replace(/^v/i, '') : '');
+          const qr = safeUrl(c.community_qr_url);
+          if (qr) document.getElementById('commQrImg').src = qr;
+          if (c.announcement_enabled && (c.announcement_title || c.announcement_body)) {
+            hubAnnounced = true;
+            document.getElementById('announceText').textContent = [c.announcement_title, c.announcement_body].filter(Boolean).join(' · ');
+          }
+          hubVer = String(c.latest_version || '').replace(/^v/i, '');
+          hubWin = safeUrl(c.win_download_url);
+          hubMac = safeUrl(c.mac_download_url);
+          setLinks(hubWin, hubMac, hubVer ? 'v' + hubVer : '');
         }
       } catch (_) {}
+
       try {
         const rr = await fetch('https://api.github.com/repos/' + repo + '/releases/latest');
         if (rr.ok) {
           const rel = await rr.json();
+          const ghVer = String(rel.tag_name || '').replace(/^v/i, '');
           const assets = Array.isArray(rel.assets) ? rel.assets : [];
           const win = assets.find((a) => /\.exe$/i.test(a.name) && /setup/i.test(a.name)) || assets.find((a) => /\.exe$/i.test(a.name));
           const mac = assets.find((a) => /\.dmg$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name) && /mac|darwin/i.test(a.name));
-          setLinks(win?.browser_download_url || rel.html_url, mac?.browser_download_url || rel.html_url, rel.tag_name);
-          if (rel.html_url) document.getElementById('announceLink').href = rel.html_url;
+          const relUrl = safeUrl(rel.html_url);
+          if (relUrl) document.getElementById('announceLink').href = relUrl;
+          if (!hubVer || cmpVer(ghVer, hubVer) > 0) {
+            setLinks(win?.browser_download_url || relUrl, mac?.browser_download_url || relUrl, rel.tag_name);
+          } else if (cmpVer(ghVer, hubVer) === 0) {
+            setLinks(hubWin || win?.browser_download_url || relUrl, hubMac || mac?.browser_download_url || relUrl, 'v' + hubVer);
+          }
         }
       } catch (_) {}
     })();
