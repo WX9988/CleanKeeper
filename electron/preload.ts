@@ -8,6 +8,8 @@ import {
   ConnectivitySiteResult,
   CustomIpLookupResult,
   DiscoveredApp,
+  FeedbackSubmitInput,
+  FeedbackSubmitResult,
   GuardStateSnapshot,
   IpInspectionReport,
   LaunchLockActionResult,
@@ -72,6 +74,7 @@ export interface CleanKeeperApi {
   fetchOfficialServiceStatuses: () => Promise<OfficialServiceStatus[]>;
   getAppMeta: () => Promise<AppMetaInfo>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
+  submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
   onStateChange: (cb: (state: GuardStateSnapshot) => void) => () => void;
@@ -127,6 +130,7 @@ const api: CleanKeeperApi = {
   fetchOfficialServiceStatuses: () => ipcRenderer.invoke('ck:fetchOfficialServiceStatuses'),
   getAppMeta: () => ipcRenderer.invoke('ck:getAppMeta'),
   checkForUpdates: () => ipcRenderer.invoke('ck:checkForUpdates'),
+  submitFeedback: (input) => ipcRenderer.invoke('ck:submitFeedback', input),
   openExternal: (url) => ipcRenderer.invoke('ck:openExternal', url),
   hideToBackground: () => ipcRenderer.invoke('ck:hideToBackground'),
   onStateChange: (cb) => {

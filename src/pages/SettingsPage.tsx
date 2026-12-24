@@ -9,6 +9,7 @@ import {
   LogOut,
   Pencil,
   Unlock,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { AppMetaInfo, CleanKeeperConfig, TripAction, UpdateCheckResult, UserSession } from '../types';
 import { AppleSwitch } from '../components/Primitives';
@@ -21,6 +22,7 @@ interface Props {
   session: UserSession;
   onUpdateConfig: (next: CleanKeeperConfig) => Promise<void>;
   onOpenProfileEditor: () => void;
+  onOpenFeedback: () => void;
   onLogout: () => void;
 }
 
@@ -50,6 +52,7 @@ export default function SettingsPage({
   session,
   onUpdateConfig,
   onOpenProfileEditor,
+  onOpenFeedback,
   onLogout,
 }: Props) {
   const [appMeta, setAppMeta] = useState<AppMetaInfo | null>(null);
@@ -536,6 +539,32 @@ export default function SettingsPage({
                 })
               }
             />
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <h2 className="mb-2.5 px-1 text-xs font-semibold text-neutral-500 dark:text-neutral-400">
+          帮助与反馈
+        </h2>
+        <div className="overflow-hidden rounded-2xl border border-[#E8E8ED] bg-[#FBFBFD] dark:border-[#2C2C2E] dark:bg-[#242426]">
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+            <div>
+              <div className="text-sm font-medium text-neutral-900 dark:text-white">
+                问题反馈与建议
+              </div>
+              <div className="mt-0.5 text-xs text-neutral-400">
+                反馈 Bug、功能建议或节点兼容问题，支持一键附带脱敏诊断摘要
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenFeedback}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-white px-3.5 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-200 dark:hover:bg-[#3A3A3C]"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-[#4285F4]" />
+              <span>提交反馈</span>
+            </button>
           </div>
         </div>
       </section>

@@ -1940,3 +1940,41 @@ GRANT EXECUTE ON FUNCTION public.rpc_admin_grant_membership_v4(TEXT, UUID, TEXT,
 GRANT EXECUTE ON FUNCTION public.rpc_admin_grant_membership_atomic(TEXT, UUID, TEXT, TEXT, INTEGER, TEXT, TEXT, BOOLEAN, BOOLEAN, INTEGER, TEXT, TEXT, TEXT, TEXT, TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_admin_refund_order_atomic(UUID, BOOLEAN, TEXT, TEXT) TO service_role;
 GRANT EXECUTE ON FUNCTION public.rpc_admin_financial_summary(TEXT, INTEGER) TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.app_feedback (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  app_id TEXT NOT NULL REFERENCES public.app_configs(app_id) ON DELETE RESTRICT,
+  user_id UUID REFERENCES public.app_users(id) ON DELETE SET NULL,
+  user_email TEXT NOT NULL DEFAULT '',
+  category TEXT NOT NULL DEFAULT 'bug' CHECK (category IN ('bug', 'feature', 'compat', 'other')),
+  content TEXT NOT NULL CHECK (char_length(TRIM(BOTH FROM content)) >= 5 AND char_length(content) <= 2000),
+  contact TEXT NOT NULL DEFAULT '' CHECK (char_length(contact) <= 160),
+  app_version TEXT NOT NULL DEFAULT '' CHECK (char_length(app_version) <= 32),
+  platform TEXT NOT NULL DEFAULT '' CHECK (char_length(platform) <= 32),
+  diagnostics JSONB NOT NULL DEFAULT '{}'::jsonb,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'reviewing', 'resolved', 'ignored')),
+  admin_reply TEXT NOT NULL DEFAULT '' CHECK (char_length(admin_reply) <= 1000),
+  remote_ip TEXT NOT NULL DEFAULT '' CHECK (char_length(remote_ip) <= 64),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS public.hub_alert_logs (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  alert_key TEXT NOT NULL UNIQUE,
+  alert_type TEXT NOT NULL CHECK (char_length(alert_type) >= 1 AND char_length(alert_type) <= 64),
+  detail TEXT NOT NULL DEFAULT '' CHECK (char_length(detail) <= 1000),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_feedback_app_status_created ON public.app_feedback (app_id, status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_app_feedback_created ON public.app_feedback (created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_hub_alert_logs_created ON public.hub_alert_logs (created_at DESC);
+
+ALTER TABLE public.app_feedback ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.hub_alert_logs ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.app_feedback FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON TABLE public.hub_alert_logs FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.app_feedback TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.hub_alert_logs TO service_role;

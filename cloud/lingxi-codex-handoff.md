@@ -80,3 +80,21 @@
 ### 2.6 匿名启动遥测（限频保护，仅统计活跃设备，不上传邮箱）
 `POST /api/telemetry`
 `{ "app_id": "lingxi", "install_id": "<device-uuid>", "platform": "win32", "app_version": "2.0.3" }`
+
+### 2.7 用户反馈提交（全软件通用，按 `app_id` 隔离）
+`POST /api/feedback`
+- Header（可选）：`Authorization: Bearer <token>`（携带有效会话时自动关联 `user_id` 与 `user_email`，未登录或会话失效时仍允许匿名提交）。
+- Body：
+```json
+{
+  "app_id": "lingxi",
+  "category": "bug",
+  "content": "问题描述或建议（5~2000 字）",
+  "contact": "可选联系方式（<=160 字）",
+  "app_version": "2.0.3",
+  "platform": "win32",
+  "diagnostics": { "platform": "win32", "appVersion": "2.0.3" }
+}
+```
+- `category` 支持 `"bug"` | `"feature"` | `"compat"` | `"other"`（默认 `"bug"`）；`diagnostics` 限普通 JSON 对象且 `<= 4096` 字节，服务端会自动剔除疑似敏感字段键名；单 IP 每应用每小时限提交 5 次。
+- 成功返回：`{ "ok": true, "id": "<uuid>", "message": "感谢反馈，我们已收到并将尽快跟进" }`。

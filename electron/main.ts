@@ -14,6 +14,7 @@ import {
 import { AuthStore } from './core/authStore';
 import {
   cloudSendTelemetry,
+  cloudSubmitFeedback,
   fetchRemoteAppConfig,
   getAuthClientConfig,
 } from './core/cloudConfig';
@@ -30,6 +31,9 @@ import { extractFileIconDataUrl, listInstalledApps, scanLocalApps } from './plat
 import {
   CleanKeeperConfig,
   ConnectivityRegionId,
+  FeedbackCategory,
+  FeedbackDiagnosticsSummary,
+  FeedbackSubmitInput,
   GuardMode,
   GuardStateSnapshot,
   GuardStatus,
@@ -616,6 +620,56 @@ function registerIpc() {
   ipcMain.handle('ck:fetchOfficialServiceStatuses', () => fetchOfficialServiceStatuses());
   ipcMain.handle('ck:getAppMeta', () => getAppMeta());
   ipcMain.handle('ck:checkForUpdates', () => checkForUpdates());
+  ipcMain.handle('ck:submitFeedback', async (_e, input: FeedbackSubmitInput) => {
+    const rawCat = String(input?.category || 'bug').trim().toLowerCase();
+    const category: FeedbackCategory =
+      rawCat === 'feature' || rawCat === 'compat' || rawCat === 'other' ? rawCat : 'bug';
+    const content = String(input?.content || '').trim();
+    if (content.length < 5 || content.length > 2000) {
+      return { ok: false, error: '请填写 5~2000 字的反馈内容' };
+    }
+    const contact = String(input?.contact || '').trim().slice(0, 160);
+    const appVersion = app.getVersion() || '1.0.0';
+    let diagnostics: FeedbackDiagnosticsSummary | undefined;
+    if (input?.includeDiagnostics) {
+      const snap = guardEngine.getSnapshot();
+      const cfg = configStore.get();
+      const rep = snap.lastReport;
+      diagnostics = {
+        platform: process.platform,
+        arch: process.arch,
+        appVersion,
+        guardStatus: snap.status,
+        guardMode: cfg.policy.mode,
+        tripAction: cfg.policy.tripAction || 'firewall_block',
+        verdict: rep?.verdict || 'unknown',
+        purityScore: typeof rep?.purityScore === 'number' ? rep.purityScore : null,
+        exitConsistent: typeof rep?.exitConsistent === 'boolean' ? rep.exitConsistent : null,
+        dnsLeakWarning: typeof rep?.dnsLeakWarning === 'boolean' ? rep.dnsLeakWarning : null,
+        ipv6Status: rep?.ipv6Status || 'unknown',
+        timezoneMatch: typeof rep?.timezoneMatch === 'boolean' ? rep.timezoneMatch : null,
+        proxyDetected: Boolean(
+          cfg.policy.proxyAddress.trim() ||
+            rep?.tunActive ||
+            (rep?.proxyEnvVars && rep.proxyEnvVars.length > 0) ||
+            rep?.proxyAlive === true
+        ),
+        enabledAppsCount: cfg.apps.filter((a) => a.region !== 'domestic' && a.enabled).length,
+      };
+    }
+    const token = authStore.getSessionToken() || undefined;
+    return cloudSubmitFeedback(
+      {
+        category,
+        content,
+        contact,
+        app_version: appVersion,
+        platform: process.platform,
+        diagnostics,
+      },
+      token
+    );
+  });
   ipcMain.handle('ck:openExternal', async (_e, url: string) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);

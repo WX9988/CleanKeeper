@@ -12,6 +12,7 @@ const DISPOSABLE_DOMAINS = new Set([
 ]);
 
 export const RESERVED_APP_IDS = new Set(['all', 'admin', 'api', 'hub', 'system', 'global', 'root', 'auth']);
+export const RESEND_DAILY_LIMIT = Math.max(20, Number(Deno.env.get('RESEND_DAILY_LIMIT')) || 100);
 const SUPABASE_URL = (Deno.env.get('SUPABASE_URL') || '').replace(/\/+$/, '');
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 const HUB_PROXY_SECRET = (Deno.env.get('HUB_PROXY_SECRET') || '').trim();
@@ -635,4 +636,202 @@ export function publicAppConfig(cfg: any, settings: any, plans: any[] = []) {
     announcement_body: cfg.announcement_body || '',
     capabilities: { sessions: true, otp_login: true, membership: Boolean(cfg.billing_enabled) },
   };
+}
+
+const SENSITIVE_DIAG_KEY_RE = /(token|password|passwd|secret|email|authorization|cookie|private_?key|api_?key)/i;
+const SENSITIVE_IP_KEY_RE = /(^|[_-])ip([_-]|$|addr|address)/i;
+const SENSITIVE_IP_CAMEL_RE = /([a-z0-9])Ip($|[A-Z0-9])|^ip(addr|address|v4|v6)$/i;
+
+function stripSensitiveKeys(val: unknown, depth = 0): unknown {
+  if (depth > 4) return undefined;
+  if (val === null || typeof val === 'string' || typeof val === 'number' || typeof val === 'boolean') {
+    return typeof val === 'string' ? val.slice(0, 500) : val;
+  }
+  if (Array.isArray(val)) {
+    return val.slice(0, 32).map((item) => stripSensitiveKeys(item, depth + 1)).filter((v) => v !== undefined);
+  }
+  if (typeof val === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+      if (SENSITIVE_DIAG_KEY_RE.test(k) || SENSITIVE_IP_KEY_RE.test(k) || SENSITIVE_IP_CAMEL_RE.test(k)) continue;
+      const cleaned = stripSensitiveKeys(v, depth + 1);
+      if (cleaned !== undefined) out[k.slice(0, 64)] = cleaned;
+    }
+    return out;
+  }
+  return undefined;
+}
+
+export function sanitizeDiagnostics(raw: unknown): { ok: true; value: Record<string, unknown> } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, value: {} };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: '诊断信息必须为 JSON 对象' };
+  }
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(raw);
+  } catch {
+    return { ok: false, error: '诊断信息格式无效' };
+  }
+  if (new TextEncoder().encode(serialized).length > 4096) {
+    return { ok: false, error: '诊断信息体积不能超过 4096 字节' };
+  }
+  const cleaned = stripSensitiveKeys(raw) as Record<string, unknown>;
+  return { ok: true, value: cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) ? cleaned : {} };
+}
+
+function beijingDateStr(nowMs = Date.now()): string {
+  return new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10);
+}
+
+export async function countGlobalSentOtps24h(): Promise<number> {
+  const dayAgoIso = new Date(Date.now() - 86400_000).toISOString();
+  const res = await sbFetch(`otp_send_logs?select=id&status=eq.sent&created_at=gte.${encodeURIComponent(dayAgoIso)}&limit=5000`);
+  if (!res.ok || !Array.isArray(res.data)) return -1;
+  return res.data.length;
+}
+
+export async function sendSystemAlertEmail(
+  settings: any,
+  subject: string,
+  html: string,
+  text: string
+): Promise<{ ok: true; messageId: string } | { ok: false; error: string }> {
+  const apiKey = String(settings?.default_resend_api_key || '').trim();
+  const fromEmail = String(settings?.default_sender_email || '').trim() || 'noreply@kyxqai.com';
+  const toEmail = String(settings?.admin_email || '').trim();
+  if (!apiKey || !toEmail) {
+    return { ok: false, error: '未配置全局发信密钥或管理员邮箱' };
+  }
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 7000);
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({
+        from: `CleanKeeper Hub <${fromEmail}>`,
+        to: [toEmail],
+        subject,
+        html,
+        text,
+      }),
+      signal: ctrl.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) return { ok: false, error: `alert_send_failed_${res.status}` };
+    const out = await res.json().catch(() => ({}));
+    return { ok: true, messageId: String(out?.id || '') };
+  } catch {
+    return { ok: false, error: 'alert_send_timeout' };
+  }
+}
+
+export async function maybeTriggerOtpQuotaAlert(settings: any): Promise<void> {
+  const sent24h = await countGlobalSentOtps24h();
+  if (sent24h < 0) return;
+  const limit = RESEND_DAILY_LIMIT;
+  const warn70 = Math.floor(limit * 0.7);
+  const warn90 = Math.floor(limit * 0.9);
+  if (sent24h < warn70) return;
+
+  const isCritical = sent24h >= warn90;
+  const tier = isCritical ? '90' : '70';
+  const bjDate = beijingDateStr();
+  const alertKey = `otp_quota_${tier}:${bjDate}`;
+  const remaining = Math.max(0, limit - sent24h);
+  const pct = Math.min(999, Math.round((sent24h / limit) * 100));
+  const detail = `全平台 24h 发信量 ${sent24h}/${limit} (${pct}%)，剩余 ${remaining} 封`;
+
+  const ins = await sbFetch('hub_alert_logs?on_conflict=alert_key', {
+    method: 'POST',
+    prefer: 'resolution=ignore-duplicates,return=representation',
+    body: {
+      alert_key: alertKey,
+      alert_type: `otp_quota_${tier}`,
+      detail: detail.slice(0, 1000),
+    },
+  });
+  if (!ins.ok || !Array.isArray(ins.data) || ins.data.length === 0) return;
+
+  const levelLabel = isCritical ? '紧急预警（90%）' : '额度预警（70%）';
+  const accent = isCritical ? '#DC2626' : '#D97706';
+  const subject = `[Hub ${levelLabel}] 24h 发信量已达 ${sent24h}/${limit}（${pct}%）`;
+  const html = `<!DOCTYPE html><html lang="zh-CN"><body style="margin:0;padding:24px;background:#F5F6F8;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei UI',sans-serif;color:#111318;">
+    <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E5E7EC;border-radius:16px;overflow:hidden;">
+      <div style="height:4px;background:${accent};"></div>
+      <div style="padding:24px;">
+        <h2 style="margin:0 0 8px 0;font-size:18px;color:#111318;">发信额度${levelLabel}</h2>
+        <p style="margin:0 0 16px 0;font-size:13.5px;color:#4B505C;line-height:1.6;">统一软件中台全平台近 24 小时实发验证码邮件已达到预设阈值，请及时关注发信池余量。</p>
+        <div style="background:#F8F9FC;border:1px solid #E5E7EC;border-radius:12px;padding:14px 16px;margin-bottom:16px;font-size:13.5px;line-height:1.8;">
+          <div><strong>统计日期（北京时间）：</strong>${escHtml(bjDate)}</div>
+          <div><strong>24h 实发 / 日上限：</strong><span style="color:${accent};font-weight:700;">${sent24h} / ${limit}</span>（${pct}%）</div>
+          <div><strong>当前剩余余量：</strong>${remaining} 封</div>
+        </div>
+        <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:14px 16px;font-size:13px;color:#92400E;line-height:1.65;">
+          <strong>扩容指引（Resend Pro）：</strong><br/>
+          1. 登录 Resend 控制台 → Billing 升级至 <strong>Pro 套餐（$20/月 = 50,000 封/月，无 100 封/日硬上限）</strong>；<br/>
+          2. 现有 API Key 与发件域名无需更换，升级即刻生效；<br/>
+          3. 在云端环境变量同步调高 <code>RESEND_DAILY_LIMIT</code> 即可更新中台预警阈值与后台进度条上限。
+        </div>
+      </div>
+    </div>
+  </body></html>`;
+  const text = `发信额度${levelLabel}\n北京时间日期：${bjDate}\n24h 实发 / 上限：${sent24h} / ${limit} (${pct}%)\n剩余余量：${remaining} 封\n扩容指引：登录 Resend Billing 升级 Pro ($20/月 = 50,000 封/月)，现有 API Key 无需更换，同步调整 RESEND_DAILY_LIMIT 环境变量即可。`;
+
+  await sendSystemAlertEmail(settings, subject, html, text);
+  await writeAudit(String(settings?.admin_email || 'system'), 'system.quota_alert', '', alertKey, detail);
+}
+
+const FEEDBACK_CATEGORY_LABELS: Record<string, string> = {
+  bug: 'Bug 反馈',
+  feature: '功能建议',
+  compat: '节点兼容',
+  other: '其他反馈',
+};
+
+export async function maybeNotifyNewFeedback(settings: any, appCfg: any, feedback: any): Promise<void> {
+  const sent24h = await countGlobalSentOtps24h();
+  if (sent24h < 0 || sent24h >= Math.floor(RESEND_DAILY_LIMIT * 0.6)) return;
+
+  const appId = String(appCfg?.app_id || feedback?.app_id || '');
+  const tenMinAgoIso = new Date(Date.now() - 10 * 60_000).toISOString();
+  const recentRes = await sbFetch(
+    `hub_alert_logs?alert_type=eq.feedback_notify&alert_key=like.${encodeURIComponent(`feedback_notify:${appId}:*`)}&created_at=gte.${encodeURIComponent(tenMinAgoIso)}&select=id&limit=1`
+  );
+  if (!recentRes.ok || (Array.isArray(recentRes.data) && recentRes.data.length > 0)) return;
+
+  const bucket = Math.floor(Date.now() / 600_000);
+  const alertKey = `feedback_notify:${appId}:${bucket}`;
+  const catLabel = FEEDBACK_CATEGORY_LABELS[String(feedback?.category || 'bug')] || '用户反馈';
+  const ins = await sbFetch('hub_alert_logs?on_conflict=alert_key', {
+    method: 'POST',
+    prefer: 'resolution=ignore-duplicates,return=representation',
+    body: {
+      alert_key: alertKey,
+      alert_type: 'feedback_notify',
+      detail: `${appCfg?.app_name || appId} 收到新反馈 (${catLabel})`.slice(0, 1000),
+    },
+  });
+  if (!ins.ok || !Array.isArray(ins.data) || ins.data.length === 0) return;
+
+  const appName = String(appCfg?.app_name || appId);
+  const contactStr = String(feedback?.contact || feedback?.user_email || '未留联系方式');
+  const diagObj = feedback?.diagnostics && typeof feedback.diagnostics === 'object' ? feedback.diagnostics : {};
+  const diagSummary = Object.keys(diagObj).length > 0 ? JSON.stringify(diagObj) : '未附带诊断摘要';
+  const subject = `[${appName} 新反馈 · ${catLabel}] ${String(feedback?.content || '').slice(0, 32)}`;
+  const html = `<!DOCTYPE html><html lang="zh-CN"><body style="margin:0;padding:24px;background:#F5F6F8;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei UI',sans-serif;color:#111318;">
+    <div style="max-width:520px;margin:0 auto;background:#FFFFFF;border:1px solid #E5E7EC;border-radius:16px;padding:24px;">
+      <div style="font-size:12px;color:#2563EB;font-weight:600;margin-bottom:6px;">${escHtml(appName)} · ${escHtml(catLabel)}</div>
+      <div style="white-space:pre-wrap;font-size:14px;line-height:1.65;color:#111318;background:#F8F9FC;border:1px solid #E5E7EC;border-radius:12px;padding:14px;margin-bottom:14px;">${escHtml(feedback?.content || '')}</div>
+      <div style="font-size:12.5px;color:#4B505C;line-height:1.8;">
+        <div><strong>联系方式：</strong>${escHtml(contactStr)}</div>
+        <div><strong>版本与平台：</strong>${escHtml(feedback?.platform || '—')} · ${escHtml(feedback?.app_version || '—')}</div>
+        <div><strong>匿名诊断摘要：</strong><code style="font-size:11.5px;word-break:break-all;">${escHtml(diagSummary)}</code></div>
+      </div>
+    </div>
+  </body></html>`;
+  const text = `[${appName} 新反馈 · ${catLabel}]\n内容：${feedback?.content || ''}\n联系方式：${contactStr}\n平台版本：${feedback?.platform || '-'} / ${feedback?.app_version || '-'}\n诊断摘要：${diagSummary}`;
+
+  await sendSystemAlertEmail(settings, subject, html, text);
 }

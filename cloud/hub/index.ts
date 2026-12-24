@@ -2,9 +2,10 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { handleAdminRoute } from './admin.ts';
 import {
   computeEffectiveMembership, createAdminSession, createUserSession, getClientIp,
-  isDisposableEmail, isValidEmail, jsonRes, loadAppConfig, loadHubSettings, pbkdf2Hash,
-  publicAppConfig, randomHex, randomOtp6, requireRateLimit, resolveCorsOrigin,
-  resolveUserSession, sbFetch, sbRpc, sendBrandedEmail, sha256Hex, timingSafeEq,
+  isDisposableEmail, isValidEmail, jsonRes, loadAppConfig, loadHubSettings,
+  maybeNotifyNewFeedback, maybeTriggerOtpQuotaAlert, pbkdf2Hash, publicAppConfig,
+  randomHex, randomOtp6, requireRateLimit, resolveCorsOrigin, resolveUserSession,
+  sanitizeDiagnostics, sbFetch, sbRpc, sendBrandedEmail, sha256Hex, timingSafeEq,
   verifyHumanCaptcha, verifyProxyOrigin, writeAudit,
 } from './utils.ts';
 
@@ -178,6 +179,82 @@ Deno.serve(async (request: Request) => {
     return jsonRes({ ok: ins.ok }, ins.ok ? 200 : 503);
   }
 
+  if (route === 'feedback' && method === 'POST') {
+    const appId = String(body.app_id || 'cleankeeper').trim().toLowerCase();
+    const appCfg = await loadAppConfig(appId);
+    if (!appCfg || appCfg.is_archived) return jsonRes({ ok: false, error: '未注册或已归档的应用标识' }, 404);
+
+    const rawCat = body.category === undefined || body.category === null || body.category === ''
+      ? 'bug'
+      : String(body.category).trim().toLowerCase();
+    if (!['bug', 'feature', 'compat', 'other'].includes(rawCat)) {
+      return jsonRes({ ok: false, error: '无效的反馈类型（支持 bug / feature / compat / other）' }, 400);
+    }
+
+    const content = String(body.content || '').trim();
+    if (content.length < 5 || content.length > 2000) {
+      return jsonRes({ ok: false, error: '反馈内容需在 5~2000 字之间' }, 400);
+    }
+
+    const contact = String(body.contact || '').trim();
+    if (contact.length > 160) {
+      return jsonRes({ ok: false, error: '联系方式长度不能超过 160 字' }, 400);
+    }
+
+    const diagCheck = sanitizeDiagnostics(body.diagnostics);
+    if (!diagCheck.ok) {
+      return jsonRes({ ok: false, error: diagCheck.error }, 400);
+    }
+
+    const rl = await requireRateLimit('feedback', `${remoteIp || 'unknown'}:${appId}`, 3600, 5, '反馈提交过于频繁，请 1 小时后再试');
+    if (!rl.ok) return jsonRes({ ok: false, error: rl.error }, rl.status);
+
+    let userId: string | null = null;
+    let userEmail = '';
+    const authHdr = request.headers.get('Authorization') || '';
+    if (authHdr.startsWith('Bearer ck_u_')) {
+      const authRes = await resolveUserSession(request, appId);
+      if (authRes.ok) {
+        userId = authRes.user.id;
+        userEmail = String(authRes.user.email || '');
+      }
+    }
+
+    const appVersion = String(body.app_version || '').trim().slice(0, 32);
+    const platform = String(body.platform || '').trim().slice(0, 32);
+    const ins = await sbFetch('app_feedback', {
+      method: 'POST',
+      body: {
+        app_id: appId,
+        user_id: userId,
+        user_email: userEmail,
+        category: rawCat,
+        content,
+        contact,
+        app_version: appVersion,
+        platform,
+        diagnostics: diagCheck.value,
+        status: 'open',
+        remote_ip: remoteIp,
+      },
+    });
+    if (!ins.ok) return jsonRes({ ok: false, error: '反馈提交失败，请稍后重试' }, 503);
+    const created = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+
+    void maybeNotifyNewFeedback(settings, appCfg, created || {
+      app_id: appId,
+      category: rawCat,
+      content,
+      contact,
+      user_email: userEmail,
+      app_version: appVersion,
+      platform,
+      diagnostics: diagCheck.value,
+    }).catch(() => {});
+
+    return jsonRes({ ok: true, id: created?.id || '', message: '感谢反馈，我们已收到并将尽快跟进' });
+  }
+
   if ((route === 'auth/send-otp' || route === 'auth/send-reset-otp') && method === 'POST') {
     let purpose: 'signup' | 'login' | 'reset';
     if (route === 'auth/send-reset-otp') {
@@ -255,6 +332,7 @@ Deno.serve(async (request: Request) => {
       prefer: 'return=minimal',
       body: { status: 'sent', provider_message_id: mailRes.messageId || '' },
     });
+    void maybeTriggerOtpQuotaAlert(settings).catch(() => {});
 
     return jsonRes({ ok: true, sent: true, mode: 'cloud', purpose, cooldownSec, ttlSec: 600, message: '6 位验证码已发送至你的邮箱，请查收（含垃圾邮件箱）' });
   }

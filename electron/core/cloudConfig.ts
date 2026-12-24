@@ -7,6 +7,9 @@ import { app } from 'electron';
 import {
   AuthClientConfig,
   AuthResult,
+  FeedbackCategory,
+  FeedbackDiagnosticsSummary,
+  FeedbackSubmitResult,
   RemoteAppConfig,
   SendOtpResult,
   UserSession,
@@ -573,5 +576,62 @@ export async function cloudSendTelemetry(
       await supabaseRequest('/rest/v1/app_telemetry', payload, accessToken);
     }
   } catch {
+  }
+}
+
+export interface CloudFeedbackPayload {
+  category: FeedbackCategory;
+  content: string;
+  contact?: string;
+  app_version: string;
+  platform: string;
+  diagnostics?: FeedbackDiagnosticsSummary;
+}
+
+export async function cloudSubmitFeedback(
+  payload: CloudFeedbackPayload,
+  token?: string
+): Promise<FeedbackSubmitResult> {
+  if (!isHubConfigured()) {
+    return { ok: false, error: '当前未配置云端反馈地址，请稍后重试' };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(`${CLOUD_CONFIG.hubUrl}/api/feedback`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: JSON.stringify({
+        app_id: CLOUD_CONFIG.appId,
+        category: payload.category,
+        content: payload.content,
+        contact: payload.contact || '',
+        app_version: payload.app_version,
+        platform: payload.platform,
+        diagnostics: payload.diagnostics || {},
+      }),
+    });
+    const text = await res.text();
+    let data: any = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      data = { error: text };
+    }
+    if (!res.ok || !data?.ok) {
+      return { ok: false, error: String(data?.error || '反馈提交失败，请稍后重试') };
+    }
+    return {
+      ok: true,
+      id: typeof data.id === 'string' ? data.id : undefined,
+      message: String(data.message || '感谢反馈，我们已收到并将尽快跟进'),
+    };
+  } catch {
+    return { ok: false, error: '反馈提交超时，请检查网络连接后重试' };
+  } finally {
+    clearTimeout(timer);
   }
 }

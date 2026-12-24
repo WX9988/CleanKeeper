@@ -290,3 +290,36 @@ export interface LaunchLockActionResult {
   config: CleanKeeperConfig;
   snapshot: GuardStateSnapshot;
 }
+
+export type FeedbackCategory = 'bug' | 'feature' | 'compat' | 'other';
+
+export interface FeedbackDiagnosticsSummary {
+  platform: string;
+  arch: string;
+  appVersion: string;
+  guardStatus: GuardStatus;
+  guardMode: GuardMode;
+  tripAction: TripAction;
+  verdict: HealthVerdict;
+  purityScore: number | null;
+  exitConsistent: boolean | null;
+  dnsLeakWarning: boolean | null;
+  ipv6Status: 'isolated' | 'proxied' | 'leaked' | 'unknown';
+  timezoneMatch: boolean | null;
+  proxyDetected: boolean;
+  enabledAppsCount: number;
+}
+
+export interface FeedbackSubmitInput {
+  category: FeedbackCategory;
+  content: string;
+  contact?: string;
+  includeDiagnostics: boolean;
+}
+
+export interface FeedbackSubmitResult {
+  ok: boolean;
+  id?: string;
+  message?: string;
+  error?: string;
+}

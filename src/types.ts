@@ -291,6 +291,39 @@ export interface LaunchLockActionResult {
   snapshot: GuardStateSnapshot;
 }
 
+export type FeedbackCategory = 'bug' | 'feature' | 'compat' | 'other';
+
+export interface FeedbackDiagnosticsSummary {
+  platform: string;
+  arch: string;
+  appVersion: string;
+  guardStatus: GuardStatus;
+  guardMode: GuardMode;
+  tripAction: TripAction;
+  verdict: HealthVerdict;
+  purityScore: number | null;
+  exitConsistent: boolean | null;
+  dnsLeakWarning: boolean | null;
+  ipv6Status: 'isolated' | 'proxied' | 'leaked' | 'unknown';
+  timezoneMatch: boolean | null;
+  proxyDetected: boolean;
+  enabledAppsCount: number;
+}
+
+export interface FeedbackSubmitInput {
+  category: FeedbackCategory;
+  content: string;
+  contact?: string;
+  includeDiagnostics: boolean;
+}
+
+export interface FeedbackSubmitResult {
+  ok: boolean;
+  id?: string;
+  message?: string;
+  error?: string;
+}
+
 export interface CleanKeeperApi {
   getSession: () => Promise<UserSession | null>;
   getAuthConfig: () => Promise<AuthClientConfig>;
@@ -341,6 +374,7 @@ export interface CleanKeeperApi {
   fetchOfficialServiceStatuses: () => Promise<OfficialServiceStatus[]>;
   getAppMeta: () => Promise<AppMetaInfo>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
+  submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
   onStateChange: (cb: (state: GuardStateSnapshot) => void) => () => void;

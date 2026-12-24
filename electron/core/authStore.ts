@@ -175,6 +175,10 @@ export class AuthStore {
     return this.db.session;
   }
 
+  getSessionToken(): string {
+    return this.getActiveToken();
+  }
+
   async verifyAndGetSession(): Promise<UserSession | null> {
     if (!this.db.session) return null;
     if (!isCloudAuthConfigured()) return this.db.session;

@@ -10,6 +10,7 @@
     apps: '应用矩阵与发版',
     email: '邮件模板工坊',
     community: '公告与社群热更',
+    feedback: '用户反馈',
     security: '安全风控与审计',
     settings: '全局设置与接入台',
   };
@@ -33,6 +34,7 @@
     plans: [],
     licenses: { rows: [], status: 'all', q: '' },
     orders: { rows: [], revenueByCurrency: {}, totalPaidCashCents: 0, refundedCount: 0, totalCount: 0, truncated: false, q: '' },
+    feedback: { rows: [], total: 0, status: 'all', q: '' },
     otps: [],
     telemetry: { rows: [] },
     auditLogs: [],
@@ -209,7 +211,9 @@
     state.plans = [];
     state.licenses = { rows: [], status: 'all', q: '' };
     state.orders = { rows: [], revenueByCurrency: {}, totalPaidCashCents: 0, refundedCount: 0, totalCount: 0, truncated: false, q: '' };
+    state.feedback = { rows: [], total: 0, status: 'all', q: '' };
     state.otps = [];
+    updateFeedbackBadge(0);
     state.telemetry = { rows: [] };
     state.auditLogs = [];
     state.emailDirty = false;
@@ -239,6 +243,21 @@
     });
     sel.innerHTML = opts.join('');
     $('scopeBadge').textContent = state.appFilter === 'all' ? `全部软件 (${state.apps.length})` : appNameOf(state.appFilter);
+  }
+
+  function updateFeedbackBadge(count) {
+    const el = $('navFeedbackBadge');
+    if (!el) return;
+    const n = Number(count) || 0;
+    if (n > 0) {
+      el.textContent = n > 99 ? '99+' : String(n);
+      el.classList.remove('hidden');
+      el.classList.toggle('urgent', n >= 1);
+    } else {
+      el.textContent = '0';
+      el.classList.add('hidden');
+      el.classList.remove('urgent');
+    }
   }
 
   function sparkSvg(vals, color) {
@@ -341,6 +360,7 @@
       state.selectedAppId = state.apps[0].app_id;
     }
     renderAppPicker();
+    updateFeedbackBadge(d.summary?.feedback_open_count || 0);
   }
 
   function renderInteractiveChart(trend) {
@@ -421,6 +441,24 @@
     const maxPlat = Math.max(1, ...platforms.map((p) => p.count));
     const maxVer = Math.max(1, ...versions.map((v) => v.count));
 
+    const globalOtps = Number(s.global_otps_24h ?? s.otps_24h) || 0;
+    const otpLimit = Math.max(20, Number(s.otp_daily_limit) || 100);
+    const quotaPct = Math.round((globalOtps / otpLimit) * 100);
+    const quotaBarWidth = Math.min(100, quotaPct);
+    const quotaRemaining = Math.max(0, otpLimit - globalOtps);
+    const quotaLevel = quotaPct >= 90 ? 'crit' : quotaPct >= 70 ? 'warn' : 'ok';
+    const quotaBadge = quotaLevel === 'crit'
+      ? '<span class="badge b-red">紧急预警 · ≥90%</span>'
+      : quotaLevel === 'warn'
+      ? '<span class="badge b-amber">额度预警 · ≥70%</span>'
+      : '<span class="badge b-green">发信池健康</span>';
+    const quotaHint = quotaLevel === 'crit'
+      ? `剩余仅 ${quotaRemaining} 封！建议立即在 Resend 升级 Pro（$20/月 = 50,000 封/月），无需更换 API Key。`
+      : quotaLevel === 'warn'
+      ? `剩余 ${quotaRemaining} 封，发信量已接近免费日池上限；如需扩容可升级 Resend Pro（$20/月 = 50,000 封/月）。`
+      : `全平台共用发信池剩余 ${quotaRemaining} 封；达到 70% / 90% 将自动邮件告警（扩容：Resend Pro $20/月 = 50,000 封/月）。`;
+    const openFeedbackCount = Number(s.feedback_open_count) || 0;
+
     root.innerHTML = `
       <div class="section-head">
         <div>
@@ -434,6 +472,36 @@
       </div>
 
       ${d.truncated ? '<div class="alert alert-err">提示：部分数据表已达到单次统计拉取上限，当前汇总可能存在截断。</div>' : ''}
+
+      <div class="quota-grid">
+        <div class="quota-card">
+          <div class="quota-top">
+            <span class="quota-title">全平台 24h 发信额度</span>
+            ${quotaBadge}
+          </div>
+          <div class="quota-nums tnum">
+            <strong>${globalOtps} / ${otpLimit}</strong>
+            <span>已使用 ${quotaPct}%</span>
+          </div>
+          <div class="quota-track"><div class="quota-fill ${quotaLevel}" style="width:${quotaBarWidth}%"></div></div>
+          <div class="quota-hint ${quotaLevel === 'ok' ? '' : quotaLevel}">${quotaHint}</div>
+        </div>
+
+        <div class="quota-card">
+          <div class="quota-top">
+            <span class="quota-title">待处理用户反馈</span>
+            <span class="badge ${openFeedbackCount > 0 ? 'b-red' : 'b-green'}">${openFeedbackCount > 0 ? '待跟进' : '已清零'}</span>
+          </div>
+          <div class="quota-nums tnum">
+            <strong>${openFeedbackCount}</strong>
+            <span>条（${state.appFilter === 'all' ? '全部软件' : esc(appNameOf(state.appFilter))}）</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span style="font-size:12px;color:var(--muted)">查看匿名诊断摘要并更新状态</span>
+            <button type="button" id="ovGoFeedback" class="btn btn-soft btn-sm">前往处理 →</button>
+          </div>
+        </div>
+      </div>
 
       <div class="kpi-grid">
         ${kpis.map((k) => `
@@ -526,6 +594,7 @@
 
     $('ovAddApp').addEventListener('click', openCreateAppModal);
     $('ovGenLic').addEventListener('click', () => switchTab('billing'));
+    if ($('ovGoFeedback')) $('ovGoFeedback').addEventListener('click', () => switchTab('feedback'));
 
     root.querySelectorAll('#chartMetricPills .fpill').forEach((btn) => {
       btn.addEventListener('click', () => { state.chartMetric = btn.dataset.m; renderOverview(); });
@@ -1859,6 +1928,171 @@
     });
   }
 
+  async function loadFeedback() {
+    const seq = ++state.reqSeq;
+    const fb = state.feedback;
+    const res = await api(
+      `/admin/feedback?app_id=${encodeURIComponent(state.appFilter)}&status=${encodeURIComponent(fb.status)}&q=${encodeURIComponent(fb.q)}`
+    );
+    if (seq !== state.reqSeq || state.tab !== 'feedback') return;
+    fb.rows = res.feedbacks || [];
+    fb.total = Number(res.total) || fb.rows.length;
+    renderFeedback();
+  }
+
+  function renderFeedback() {
+    const fb = state.feedback;
+    const root = $('viewRoot');
+    const catMap = {
+      bug: { label: 'Bug 反馈', cls: 'b-red' },
+      feature: { label: '功能建议', cls: 'b-blue' },
+      compat: { label: '节点兼容', cls: 'b-purple' },
+      other: { label: '其他反馈', cls: 'b-gray' },
+    };
+    const stMap = {
+      open: { label: '待处理', cls: 'b-amber' },
+      reviewing: { label: '处理中', cls: 'b-blue' },
+      resolved: { label: '已解决', cls: 'b-green' },
+      ignored: { label: '已忽略', cls: 'b-gray' },
+    };
+    const diagLabels = {
+      platform: '平台',
+      arch: '架构',
+      appVersion: '版本',
+      guardStatus: '守护状态',
+      guardMode: '守护模式',
+      tripAction: '熔断方式',
+      verdict: '网络结论',
+      purityScore: '纯净度评分',
+      exitConsistent: '双出口一致',
+      dnsLeakWarning: 'DNS 泄露警告',
+      ipv6Status: 'IPv6 状态',
+      timezoneMatch: '时区一致',
+      proxyDetected: '代理检测',
+      enabledAppsCount: '受保护应用数',
+    };
+
+    const renderDiagBlock = (diag) => {
+      if (!diag || typeof diag !== 'object' || Array.isArray(diag)) return '';
+      const entries = Object.entries(diag);
+      if (!entries.length) return '';
+      return `<div class="fb-diag">
+        <details>
+          <summary>查看匿名诊断摘要（${entries.length} 项脱敏字段）</summary>
+          <div class="fb-diag-grid">
+            ${entries.map(([k, v]) => {
+              const valStr = typeof v === 'object' ? JSON.stringify(v) : String(v ?? '—');
+              return `<span class="badge b-gray mono">${esc(diagLabels[k] || k)}: ${esc(valStr)}</span>`;
+            }).join('')}
+          </div>
+        </details>
+      </div>`;
+    };
+
+    root.innerHTML = `
+      <div class="section-head">
+        <div>
+          <h2>用户反馈管理</h2>
+          <p>按软件隔离汇聚桌面端用户反馈与脱敏诊断摘要，支持状态流转与处理备注留档</p>
+        </div>
+        <div class="head-actions">
+          <select id="fbAppFilter" style="padding:6px 11px;border-radius:9px;border:1px solid var(--border-strong);background:var(--surface);font-size:13px;font-weight:600;outline:none">
+            <option value="all"${state.appFilter === 'all' ? ' selected' : ''}>全部软件</option>
+            ${state.apps.map((a) => `<option value="${esc(a.app_id)}"${state.appFilter === a.app_id ? ' selected' : ''}>${esc(a.app_name)} (${esc(a.app_id)})</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="toolbar">
+          <div class="toolbar-l">
+            <input id="fbSearch" class="search-input" type="search" value="${esc(fb.q)}" placeholder="搜索反馈内容、联系方式、邮箱或版本..." />
+            <div class="filter-pills" id="fbStatusPills">
+              ${[['all', '全部'], ['open', '待处理'], ['reviewing', '处理中'], ['resolved', '已解决'], ['ignored', '已忽略']].map(([k, lbl]) =>
+                `<button type="button" class="fpill${fb.status === k ? ' active' : ''}" data-st="${k}">${lbl}</button>`
+              ).join('')}
+            </div>
+          </div>
+          <div class="toolbar-r"><span style="font-size:12px;color:var(--muted)" class="tnum">共 ${fb.total} 条（最多显示 200 条）</span></div>
+        </div>
+
+        ${fb.rows.length ? `<div class="fb-list">${fb.rows.map((item) => {
+          const cat = catMap[item.category] || catMap.other;
+          const st = stMap[item.status] || stMap.open;
+          return `<div class="fb-item" data-fb-id="${esc(item.id)}">
+            <div class="fb-head">
+              <div class="fb-badges">
+                <span class="badge b-blue">${esc(appNameOf(item.app_id))}</span>
+                <span class="badge ${cat.cls}">${cat.label}</span>
+                <span class="badge ${st.cls}">${st.label}</span>
+              </div>
+              <span class="tnum" style="font-size:12px;color:var(--muted)">${fmtDate(item.created_at)}</span>
+            </div>
+            <div class="fb-content">${esc(item.content)}</div>
+            <div class="fb-meta">
+              <span>联系方式：<strong>${esc(item.contact || '—')}</strong></span>
+              <span>关联账号：<span class="mono">${esc(item.user_email || '匿名提交')}</span></span>
+              <span>客户端：<span class="mono">${esc(item.platform || '—')} · ${esc(item.app_version || '—')}</span></span>
+            </div>
+            ${renderDiagBlock(item.diagnostics)}
+            <div class="fb-actions">
+              <select class="fb-status-sel">
+                ${[['open', '待处理'], ['reviewing', '处理中'], ['resolved', '已解决'], ['ignored', '已忽略']].map(([k, lbl]) =>
+                  `<option value="${k}"${item.status === k ? ' selected' : ''}>${lbl}</option>`
+                ).join('')}
+              </select>
+              <input class="fb-reply-input" type="text" maxlength="1000" value="${esc(item.admin_reply || '')}" placeholder="填写处理备注或跟进记录..." />
+              <button type="button" class="btn btn-primary btn-sm fb-save-btn">保存处理</button>
+            </div>
+          </div>`;
+        }).join('')}</div>` : '<div class="empty">当前筛选条件下暂无用户反馈</div>'}
+      </div>
+    `;
+
+    $('fbAppFilter').addEventListener('change', async (e) => {
+      state.appFilter = e.target.value;
+      if (state.appFilter !== 'all') state.selectedAppId = state.appFilter;
+      renderAppPicker();
+      await loadDashboard();
+      await loadFeedback();
+    });
+
+    let timer = null;
+    $('fbSearch').addEventListener('input', (e) => {
+      clearTimeout(timer);
+      timer = setTimeout(() => { state.feedback.q = e.target.value; loadFeedback(); }, 250);
+    });
+
+    root.querySelectorAll('#fbStatusPills .fpill').forEach((b) => {
+      b.addEventListener('click', () => {
+        state.feedback.status = b.dataset.st;
+        loadFeedback();
+      });
+    });
+
+    root.querySelectorAll('.fb-item').forEach((card) => {
+      const btn = card.querySelector('.fb-save-btn');
+      const sel = card.querySelector('.fb-status-sel');
+      const inp = card.querySelector('.fb-reply-input');
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        btn.disabled = true;
+        try {
+          await api(`/admin/feedback/${encodeURIComponent(card.dataset.fbId)}`, {
+            method: 'PATCH',
+            body: { status: sel.value, admin_reply: inp.value.trim() },
+          });
+          toast('反馈状态与处理备注已保存', 'ok');
+          await loadDashboard();
+          await loadFeedback();
+        } catch (err) {
+          toast(err.message, 'err');
+          if (document.body.contains(btn)) btn.disabled = false;
+        }
+      });
+    });
+  }
+
   async function loadSecurity() {
     const seq = ++state.reqSeq;
     const scope = state.appFilter;
@@ -2158,6 +2392,7 @@
       else if (state.tab === 'apps') renderApps();
       else if (state.tab === 'email') renderEmailStudio();
       else if (state.tab === 'community') renderCommunity();
+      else if (state.tab === 'feedback') await loadFeedback();
       else if (state.tab === 'security') await loadSecurity();
       else if (state.tab === 'settings') await loadSettings();
     } catch (err) {
@@ -2183,6 +2418,7 @@
     { name: '接入一款新软件', sub: '创建独立隔离的新应用', run: () => openCreateAppModal() },
     { name: '邮件模板可视化工坊', sub: '沙箱实时预览与测试发信', run: () => switchTab('email') },
     { name: '社群二维码与热更新公告', sub: '免重打包实时修改弹窗公告', run: () => switchTab('community') },
+    { name: '用户反馈管理', sub: '筛选反馈、查看匿名诊断并保存处理备注', run: () => switchTab('feedback') },
     { name: '安全风控与审计日志', sub: '防刷策略、验证码挑战与操作审计', run: () => switchTab('security') },
     { name: '全局设置与 AI 接入台', sub: '全局底座配置、吊销会话、v4 接入规范', run: () => switchTab('settings') },
     { name: '切换深色 / 浅色外观', sub: 'Theme Toggle', run: () => applyTheme(document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark') },

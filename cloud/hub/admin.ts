@@ -1,7 +1,8 @@
 import {
-  RESERVED_APP_IDS, computeEffectiveMembership, isValidEmail, jsonRes, loadAppConfig,
-  maskLicenseCode, pbkdf2Hash, randomHex, randomLicenseCode, requireRateLimit, safeAppRow,
-  safeUserRow, sbFetch, sbRpc, sendBrandedEmail, timingSafeEq, verifyAdminSession, writeAudit,
+  RESEND_DAILY_LIMIT, RESERVED_APP_IDS, computeEffectiveMembership, isValidEmail, jsonRes,
+  loadAppConfig, maskLicenseCode, pbkdf2Hash, randomHex, randomLicenseCode, requireRateLimit,
+  safeAppRow, safeUserRow, sbFetch, sbRpc, sendBrandedEmail, timingSafeEq, verifyAdminSession,
+  writeAudit,
 } from './utils.ts';
 
 export async function handleAdminRoute(
@@ -99,13 +100,15 @@ export async function handleAdminRoute(
     const dayAgoIso = new Date(Date.now() - 86400_000).toISOString();
     const appQ = appFilter !== 'all' ? `&app_id=eq.${encodeURIComponent(appFilter)}` : '';
 
-    const [appsRes, usersRes, allUsersRes, eventsRes, allEventsRes, otpLogsRes, finRes, licensesRes] = await Promise.all([
+    const [appsRes, usersRes, allUsersRes, eventsRes, allEventsRes, otpLogsRes, globalOtpLogsRes, openFeedbackRes, finRes, licensesRes] = await Promise.all([
       sbFetch('app_configs?order=created_at.asc'),
       sbFetch(`app_users?select=id,app_id,email,display_name,is_banned,membership_tier,membership_type,membership_expires_at,created_at,last_login_at${appQ}&order=created_at.desc&limit=5000`),
       sbFetch('app_users?select=id,app_id,is_banned,membership_tier,membership_type,membership_expires_at,created_at&order=created_at.desc&limit=10000'),
       sbFetch(`app_telemetry?select=app_id,install_id,event_name,platform,app_version,created_at&created_at=gte.${encodeURIComponent(sinceIso)}${appQ}&order=created_at.desc&limit=10000`),
       sbFetch(`app_telemetry?select=app_id,install_id,event_name,created_at&created_at=gte.${encodeURIComponent(new Date(Date.now() - 7 * 86400_000).toISOString())}&order=created_at.desc&limit=10000`),
       sbFetch(`otp_send_logs?select=id,app_id,status,created_at&status=eq.sent&created_at=gte.${encodeURIComponent(dayAgoIso)}${appQ}&limit=5000`),
+      sbFetch(`otp_send_logs?select=id&status=eq.sent&created_at=gte.${encodeURIComponent(dayAgoIso)}&limit=5000`),
+      sbFetch(`app_feedback?select=id&status=eq.open${appQ}&limit=5000`),
       sbRpc('rpc_admin_financial_summary', { p_app_id: appFilter, p_days: days }),
       sbFetch(`app_license_keys?select=id,app_id,status${appQ}&order=created_at.desc&limit=5000`),
     ]);
@@ -120,6 +123,8 @@ export async function handleAdminRoute(
     const events = Array.isArray(eventsRes.data) ? eventsRes.data : [];
     const allEvents7d = Array.isArray(allEventsRes.data) ? allEventsRes.data : [];
     const otps24h = Array.isArray(otpLogsRes.data) ? otpLogsRes.data.length : 0;
+    const globalOtps24h = Array.isArray(globalOtpLogsRes.data) ? globalOtpLogsRes.data.length : otps24h;
+    const feedbackOpenCount = Array.isArray(openFeedbackRes.data) ? openFeedbackRes.data.length : 0;
     const fin = finRes.data;
     const licenses = Array.isArray(licensesRes.data) ? licensesRes.data : [];
 
@@ -201,6 +206,9 @@ export async function handleAdminRoute(
         total_installs: totalInstallSet.size,
         opens_7d: opens7d,
         otps_24h: otps24h,
+        global_otps_24h: globalOtps24h,
+        otp_daily_limit: RESEND_DAILY_LIMIT,
+        feedback_open_count: feedbackOpenCount,
         total_revenue_cents: Number(revenueByCurrency.CNY) || 0,
         revenue_by_currency: revenueByCurrency,
         paid_orders_count: Number(fin.paid_cash_orders_count) || 0,
@@ -650,6 +658,64 @@ export async function handleAdminRoute(
     if (appFilter !== 'all') query += `&target_app_id=eq.${encodeURIComponent(appFilter)}`;
     const res = await sbFetch(query);
     return resJson({ ok: true, logs: Array.isArray(res.data) ? res.data : [] });
+  }
+
+  if (route === 'admin/feedback' && method === 'GET') {
+    const appFilter = (url.searchParams.get('app_id') || 'all').trim().toLowerCase();
+    const statusFilter = (url.searchParams.get('status') || 'all').trim().toLowerCase();
+    const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+    let query = 'app_feedback?order=created_at.desc&limit=200';
+    if (appFilter !== 'all') query += `&app_id=eq.${encodeURIComponent(appFilter)}`;
+    if (['open', 'reviewing', 'resolved', 'ignored'].includes(statusFilter)) {
+      query += `&status=eq.${encodeURIComponent(statusFilter)}`;
+    }
+    const res = await sbFetch(query);
+    if (!res.ok) return resJson({ ok: false, error: '查询用户反馈失败' }, 503);
+    let rows = Array.isArray(res.data) ? res.data : [];
+    if (q) {
+      rows = rows.filter((f: any) =>
+        String(f.content || '').toLowerCase().includes(q) ||
+        String(f.contact || '').toLowerCase().includes(q) ||
+        String(f.user_email || '').toLowerCase().includes(q) ||
+        String(f.admin_reply || '').toLowerCase().includes(q) ||
+        String(f.app_version || '').toLowerCase().includes(q) ||
+        String(f.platform || '').toLowerCase().includes(q)
+      );
+    }
+    return resJson({ ok: true, total: rows.length, feedbacks: rows });
+  }
+
+  if (route.startsWith('admin/feedback/') && method === 'PATCH') {
+    const id = decodeURIComponent(route.slice('admin/feedback/'.length));
+    const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (typeof body.status === 'string') {
+      const nextStatus = body.status.trim().toLowerCase();
+      if (!['open', 'reviewing', 'resolved', 'ignored'].includes(nextStatus)) {
+        return resJson({ ok: false, error: '无效的处理状态' }, 400);
+      }
+      patch.status = nextStatus;
+    }
+    if (typeof body.admin_reply === 'string') {
+      const reply = body.admin_reply.trim();
+      if (reply.length > 1000) return resJson({ ok: false, error: '处理备注不能超过 1000 字' }, 400);
+      patch.admin_reply = reply;
+    }
+    const res = await sbFetch(`app_feedback?id=eq.${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: patch,
+      prefer: 'return=representation',
+    });
+    if (!res.ok) return resJson({ ok: false, error: '更新反馈状态失败' }, 503);
+    const updated = Array.isArray(res.data) ? res.data[0] : null;
+    if (!updated) return resJson({ ok: false, error: '未找到该条反馈记录' }, 404);
+    await writeAudit(
+      adminEmail,
+      'feedback.update',
+      String(updated.app_id || ''),
+      String(updated.id || id).slice(0, 36),
+      `状态: ${updated.status}${updated.admin_reply ? ` · 备注: ${String(updated.admin_reply).slice(0, 80)}` : ''}`
+    );
+    return resJson({ ok: true, feedback: updated });
   }
 
   if (route === 'admin/apps' && method === 'POST') {

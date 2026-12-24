@@ -15,6 +15,7 @@ import {
   Settings,
   Users,
   BookOpen,
+  MessageSquarePlus,
   X,
   AlertTriangle,
   RotateCcw,
@@ -45,6 +46,7 @@ import { HoverTip } from './components/Tooltip';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import NetCoffeeEmbed, { ArticlePopupPayload } from './components/NetCoffeeEmbed';
 import WelcomeModal from './components/WelcomeModal';
+import FeedbackModal from './components/FeedbackModal';
 import AuthPage from './pages/AuthPage';
 import OverviewPage from './pages/OverviewPage';
 import SettingsPage from './pages/SettingsPage';
@@ -100,6 +102,7 @@ export default function App() {
   const [discoveredApps, setDiscoveredApps] = useState<DiscoveredApp[]>([]);
   const [scanningApps, setScanningApps] = useState(false);
   const [showCommunityModal, setShowCommunityModal] = useState(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState(false);
   const [welcomeModalView, setWelcomeModalView] = useState<'intro' | 'guide' | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
@@ -370,6 +373,14 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => setShowFeedbackModal(true)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-900/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
+          >
+            <MessageSquarePlus className="h-4 w-4 text-[#FF9500]" />
+            <span>用户反馈</span>
+          </button>
+
+          <button
             onClick={() => setTab('settings')}
             className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
               tab === 'settings'
@@ -545,6 +556,7 @@ export default function App() {
                   session={session}
                   onUpdateConfig={updateConfig}
                   onOpenProfileEditor={openProfileEditor}
+                  onOpenFeedback={() => setShowFeedbackModal(true)}
                   onLogout={requestLogout}
                 />
               )}
@@ -862,6 +874,15 @@ export default function App() {
           initialView={welcomeModalView}
           remoteConfig={remoteConfig}
           onClose={() => setWelcomeModalView(null)}
+        />
+      )}
+
+      {showFeedbackModal && (
+        <FeedbackModal
+          config={config}
+          state={state}
+          session={session}
+          onClose={() => setShowFeedbackModal(false)}
         />
       )}
     </div>

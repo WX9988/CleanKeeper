@@ -115,6 +115,7 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .sidebar.collapsed .ws-select-wrap,
 .sidebar.collapsed .nav-group-title,
 .sidebar.collapsed .nav-item span,
+.sidebar.collapsed .nav-badge,
 .sidebar.collapsed .admin-meta,
 .sidebar.collapsed #btnAddAppQuick { display: none; }
 .sidebar.collapsed .sb-top { justify-content: center; padding: 12px 8px; }
@@ -158,6 +159,12 @@ button, input, select, textarea { font-family: inherit; color: inherit; }
 .nav-item.active { background: var(--subtle); color: var(--text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--border); }
 .nav-item svg { flex-shrink: 0; opacity: 0.78; }
 .nav-item.active svg { opacity: 1; color: var(--blue); }
+.nav-badge {
+  margin-left: auto; min-width: 18px; height: 18px; padding: 0 6px; border-radius: 999px;
+  font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--blue-soft); color: var(--blue); font-variant-numeric: tabular-nums;
+}
+.nav-badge.urgent { background: var(--red-soft); color: var(--red); }
 
 .sb-foot { padding: 12px 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
 .admin-chip {
@@ -479,9 +486,56 @@ tbody tr:last-child td { border-bottom: none; }
   display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted);
 }
 
+.quota-grid { display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; }
+.quota-card {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 16px 18px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
+}
+.quota-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.quota-title { font-size: 14px; font-weight: 600; }
+.quota-nums { display: flex; align-items: baseline; gap: 8px; }
+.quota-nums strong { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.quota-nums span { font-size: 12.5px; color: var(--muted); }
+.quota-track { height: 9px; border-radius: 999px; background: var(--subtle); overflow: hidden; }
+.quota-fill { height: 100%; border-radius: 999px; transition: width .3s var(--ease); }
+.quota-fill.ok { background: var(--green); }
+.quota-fill.warn { background: var(--amber); }
+.quota-fill.crit { background: var(--red); }
+.quota-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+.quota-hint.warn { color: var(--amber); }
+.quota-hint.crit { color: var(--red); }
+
+.fb-list { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; }
+.fb-item {
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+  padding: 15px 16px; display: flex; flex-direction: column; gap: 11px;
+}
+.fb-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fb-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.fb-content {
+  white-space: pre-wrap; word-break: break-word; font-size: 13.5px; line-height: 1.65;
+  color: var(--text); background: var(--subtle); border-radius: 10px; padding: 11px 14px;
+}
+.fb-meta { display: flex; flex-wrap: wrap; gap: 14px; font-size: 12px; color: var(--muted); }
+.fb-diag details {
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--subtle);
+}
+.fb-diag summary { cursor: pointer; font-size: 12px; font-weight: 500; color: var(--text-2); user-select: none; }
+.fb-diag-grid { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; }
+.fb-actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  padding-top: 10px; border-top: 1px solid var(--border);
+}
+.fb-actions select, .fb-actions input {
+  padding: 6px 10px; border-radius: 8px; border: 1px solid var(--border-strong);
+  background: var(--surface); font-size: 12.5px; outline: none;
+}
+.fb-actions input { flex: 1; min-width: 200px; }
+.fb-actions select:focus, .fb-actions input:focus { border-color: var(--blue); }
+
 @media (max-width: 1220px) {
   .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .grid-2, .email-split { grid-template-columns: 1fr; }
+  .grid-2, .email-split, .quota-grid { grid-template-columns: 1fr; }
 }
 @media (max-width: 860px) {
   .sidebar { position: fixed; left: -260px; transition: left .24s var(--ease); }
