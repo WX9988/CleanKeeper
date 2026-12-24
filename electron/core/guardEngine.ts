@@ -272,10 +272,10 @@ export class GuardEngine extends EventEmitter {
   }
 
   async syncLaunchLocks(cleanOrphanSessionRules = false): Promise<void> {
-    const cfg = this.getConfig();
     if (cleanOrphanSessionRules && this.status === 'idle') {
-      this.firewall.cleanupOrphanedSessionRules();
+      await this.firewall.cleanupOrphanedSessionRules();
     }
+    const cfg = this.getConfig();
     if (this.status === 'watching') {
       await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
     } else {

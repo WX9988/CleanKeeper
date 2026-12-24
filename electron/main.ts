@@ -209,12 +209,15 @@ function updateTray(snapshot: GuardStateSnapshot) {
       ? '整机断网'
       : '仅断应用网 (推荐)';
 
-  const statusText =
-    snapshot.status === 'watching'
-      ? '守护中'
-      : snapshot.status === 'tripped'
-      ? '已触发熔断'
-      : '待机中';
+  const isLoggedIn = Boolean(authStore?.getCachedSession());
+
+  const statusText = !isLoggedIn
+    ? '未登录'
+    : snapshot.status === 'watching'
+    ? '守护中'
+    : snapshot.status === 'tripped'
+    ? '已触发熔断'
+    : '待机中';
 
   const statusDot =
     snapshot.status === 'watching' ? '●' : snapshot.status === 'tripped' ? '▲' : '○';
@@ -230,12 +233,13 @@ function updateTray(snapshot: GuardStateSnapshot) {
   );
 
   if (process.platform === 'darwin') {
-    const macTitle =
-      snapshot.status === 'watching'
-        ? ` 守护中${lastMs !== null ? ` · ${lastMs}ms` : ''}`
-        : snapshot.status === 'tripped'
-        ? ' 已熔断'
-        : ' 待机';
+    const macTitle = !isLoggedIn
+      ? ' 未登录'
+      : snapshot.status === 'watching'
+      ? ` 守护中${lastMs !== null ? ` · ${lastMs}ms` : ''}`
+      : snapshot.status === 'tripped'
+      ? ' 已熔断'
+      : ' 待机';
     tray.setTitle(macTitle);
   }
 
@@ -260,15 +264,25 @@ function updateTray(snapshot: GuardStateSnapshot) {
     { label: securityLine, enabled: false },
     { type: 'separator' },
     {
-      label: '打开主界面',
+      label: isLoggedIn ? '打开主界面' : '打开主界面（登录账号）',
       click: () => showMainWindow(),
     },
     {
-      label: snapshot.status === 'watching' ? '暂停守护' : '启动守护',
+      label:
+        snapshot.status === 'watching'
+          ? '暂停守护'
+          : isLoggedIn
+          ? '启动守护'
+          : '启动守护（需先登录）',
+      enabled: isLoggedIn || snapshot.status === 'watching',
       click: async () => {
         if (snapshot.status === 'watching') {
           await guardEngine.stopWatching();
         } else {
+          if (!authStore.getCachedSession()) {
+            showMainWindow();
+            return;
+          }
           const nextSnap = await guardEngine.startWatching();
           if (nextSnap.status === 'watching' && configStore.get().policy.silentOnGuard) {
             hideToSilentBackground();
@@ -423,8 +437,13 @@ function updateTray(snapshot: GuardStateSnapshot) {
         ]
       : [
           {
-            label: '紧急熔断',
+            label: isLoggedIn ? '紧急熔断' : '紧急熔断（需先登录）',
+            enabled: isLoggedIn,
             click: () => {
+              if (!authStore.getCachedSession()) {
+                showMainWindow();
+                return;
+              }
               void guardEngine.emergencyKillNow();
             },
           },
@@ -503,23 +522,47 @@ function registerIpc() {
   );
   ipcMain.handle(
     'ck:register',
-    (_e, email: string, password: string, code: string, displayName?: string, avatarId?: string) =>
-      authStore.register(email, password, code, displayName, avatarId)
+    async (
+      _e,
+      email: string,
+      password: string,
+      code: string,
+      displayName?: string,
+      avatarId?: string
+    ) => {
+      const res = await authStore.register(email, password, code, displayName, avatarId);
+      if (res.ok) updateTray(guardEngine.getSnapshot());
+      return res;
+    }
   );
-  ipcMain.handle('ck:login', (_e, email: string, password: string, captchaToken?: string) =>
-    authStore.login(email, password, captchaToken)
-  );
+  ipcMain.handle('ck:login', async (_e, email: string, password: string, captchaToken?: string) => {
+    const res = await authStore.login(email, password, captchaToken);
+    if (res.ok) updateTray(guardEngine.getSnapshot());
+    return res;
+  });
   ipcMain.handle('ck:sendResetCode', (_e, email: string, captchaToken: string) =>
     authStore.sendResetCode(email, captchaToken)
   );
-  ipcMain.handle('ck:resetPassword', (_e, email: string, code: string, newPassword: string) =>
-    authStore.resetPassword(email, code, newPassword)
+  ipcMain.handle(
+    'ck:resetPassword',
+    async (_e, email: string, code: string, newPassword: string) => {
+      const res = await authStore.resetPassword(email, code, newPassword);
+      if (res.ok) updateTray(guardEngine.getSnapshot());
+      return res;
+    }
   );
   ipcMain.handle('ck:enterAsGuest', () => authStore.enterAsGuest());
   ipcMain.handle('ck:updateProfile', (_e, displayName: string, avatarId: string) =>
     authStore.updateProfile(displayName, avatarId)
   );
-  ipcMain.handle('ck:logout', () => authStore.logout());
+  ipcMain.handle('ck:logout', async () => {
+    if (guardEngine && guardEngine.getSnapshot().status !== 'idle') {
+      await guardEngine.stopWatching();
+    }
+    const res = await authStore.logout();
+    updateTray(guardEngine.getSnapshot());
+    return res;
+  });
 
   ipcMain.handle('ck:getConfig', () => configStore.get());
   ipcMain.handle('ck:saveConfig', (_e, next: CleanKeeperConfig) => {
@@ -641,6 +684,13 @@ if (gotSingleInstanceLock) {
 
   authStore.onSessionChange((sess) => {
     sendToRenderer('ck:session', sess);
+    if (!sess && guardEngine && guardEngine.getSnapshot().status !== 'idle') {
+      void guardEngine.stopWatching().finally(() => {
+        updateTray(guardEngine.getSnapshot());
+      });
+      return;
+    }
+    updateTray(guardEngine.getSnapshot());
   });
 
   registerIpc();

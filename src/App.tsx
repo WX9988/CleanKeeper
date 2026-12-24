@@ -103,6 +103,8 @@ export default function App() {
   const [articleModal, setArticleModal] = useState<ArticlePopupPayload | null>(null);
   const [remoteConfig, setRemoteConfig] = useState<RemoteAppConfig | null>(null);
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     let unsubState: (() => void) | undefined;
@@ -228,15 +230,27 @@ export default function App() {
     });
   };
 
-  const handleLogout = async () => {
+  const requestLogout = () => {
     setShowProfileModal(false);
-    const res = await window.cleanKeeper.logout();
-    setLogoutNotice(
-      res && res.cloudRevoked === false
-        ? res.message || '已退出本机，云端撤销未确认（如在公共设备，请联网后重新登录再退出）'
-        : null
-    );
-    setSession(null);
+    void window.cleanKeeper.refreshProcesses();
+    setShowLogoutConfirm(true);
+  };
+
+  const confirmLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const res = await window.cleanKeeper.logout();
+      setShowLogoutConfirm(false);
+      setLogoutNotice(
+        res && res.cloudRevoked === false
+          ? res.message || '已退出本机，云端撤销未确认（如在公共设备，请联网后重新登录再退出）'
+          : null
+      );
+      setSession(null);
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   const openProfileEditor = () => {
@@ -262,6 +276,16 @@ export default function App() {
 
   const isWatching = state.status === 'watching';
   const isTripped = state.status === 'tripped';
+  const runningProtectedAppNames = Array.from(
+    new Set(
+      state.activeProcesses
+        .filter((p) => {
+          const matched = config.apps.find((a) => a.id === p.appId);
+          return matched ? matched.region !== 'domestic' && matched.enabled : true;
+        })
+        .map((p) => p.appName)
+    )
+  );
 
   return (
     <div className="flex h-screen bg-white text-neutral-900 dark:bg-[#1C1C1E] dark:text-neutral-100">
@@ -512,7 +536,7 @@ export default function App() {
                   session={session}
                   onUpdateConfig={updateConfig}
                   onOpenProfileEditor={openProfileEditor}
-                  onLogout={() => void handleLogout()}
+                  onLogout={requestLogout}
                 />
               )}
             </ErrorBoundary>
@@ -627,7 +651,7 @@ export default function App() {
                 保存
               </button>
               <button
-                onClick={() => void handleLogout()}
+                onClick={requestLogout}
                 className="rounded-xl border border-[#E2E2E7] px-3.5 py-2 text-xs font-medium text-neutral-600 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:text-neutral-300"
               >
                 切换账号
@@ -724,6 +748,93 @@ export default function App() {
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${unlocking ? 'animate-spin' : ''}`} />
                 <span>{unlocking ? '检测中...' : '重新检测并解除'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showLogoutConfirm && (
+        <div
+          onClick={() => {
+            if (!loggingOut) setShowLogoutConfirm(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[430px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF9500]/14 text-[#b86200] dark:text-[#FFB340]">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    确认退出登录？
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    {isWatching || isTripped
+                      ? '退出登录将自动停止网络守护'
+                      : '退出登录后将不再提供后台网络守护'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 disabled:opacity-40 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
+              {isWatching || isTripped
+                ? '退出登录将自动停止网络守护。请先手动关闭 Claude、Orca 等受保护的海外软件，不要让它们在后台继续运行，以免失去保护导致网络泄露。'
+                : '退出登录后将处于无守护状态。请留意先手动关闭 Claude、Orca 等受保护的海外软件，不要让它们在后台继续运行，以免失去保护导致网络泄露。'}
+            </div>
+
+            {runningProtectedAppNames.length > 0 && (
+              <div className="mb-5 rounded-xl border border-[#ECECF0] bg-[#FAFBFD] px-3.5 py-2.5 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+                <div className="mb-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  检测到正在运行的受保护海外应用（建议先关闭）：
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {runningProtectedAppNames.map((name) => (
+                    <span
+                      key={name}
+                      className="inline-flex items-center rounded-md border border-[#FF9500]/30 bg-[#FF9500]/10 px-2 py-0.5 text-[11px] font-medium text-[#b86200] dark:text-[#FFB340]"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => setShowLogoutConfirm(false)}
+                className="rounded-xl border border-[#E2E2E7] bg-white px-3.5 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => void confirmLogout()}
+                className="rounded-xl bg-[#FF3B30] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#e03228] disabled:opacity-60"
+              >
+                {loggingOut
+                  ? '正在退出...'
+                  : isWatching || isTripped
+                  ? '确认退出并停止守护'
+                  : '确认退出登录'}
               </button>
             </div>
           </div>
