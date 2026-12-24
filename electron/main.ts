@@ -42,6 +42,8 @@ let authStore: AuthStore;
 let configStore: ConfigStore;
 let guardEngine: GuardEngine;
 let isQuitting = false;
+let quitCleanupDone = false;
+let hasNotifiedSilentHide = false;
 
 const gotSingleInstanceLock =
   process.env.CLEANKEEPER_E2E === '1' ? true : app.requestSingleInstanceLock();
@@ -67,14 +69,36 @@ function showMainWindow() {
   mainWindow.focus();
 }
 
+function sendToRenderer(channel: string, payload: unknown) {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload);
+  }
+}
+
 function hideToSilentBackground() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.hide();
-    if (process.platform === 'win32') {
-      mainWindow.setSkipTaskbar(true);
-    } else if (process.platform === 'darwin') {
-      app.dock?.hide();
-    }
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const wasVisible = mainWindow.isVisible();
+  mainWindow.hide();
+  if (process.platform === 'win32') {
+    mainWindow.setSkipTaskbar(true);
+  } else if (process.platform === 'darwin') {
+    app.dock?.hide();
+  }
+  if (
+    wasVisible &&
+    !hasNotifiedSilentHide &&
+    process.env.CLEANKEEPER_E2E !== '1' &&
+    Notification.isSupported()
+  ) {
+    hasNotifiedSilentHide = true;
+    const isWatching = guardEngine?.getSnapshot().status === 'watching';
+    new Notification({
+      title: isWatching ? 'CleanKeeper 已在后台静默守护' : 'CleanKeeper 已隐藏至后台托盘',
+      body:
+        process.platform === 'darwin'
+          ? '点击顶部菜单栏图标可随时打开主界面'
+          : '点击右下角托盘图标可随时打开主界面',
+    }).show();
   }
 }
 
@@ -95,7 +119,7 @@ function applyLoginItemSetting(enabled: boolean) {
 function saveAndBroadcastConfig(next: CleanKeeperConfig): CleanKeeperConfig {
   const saved = configStore.save(next);
   applyLoginItemSetting(Boolean(saved.policy.autoStartOnLogin));
-  mainWindow?.webContents.send('ck:config', saved);
+  sendToRenderer('ck:config', saved);
   updateTray(guardEngine.getSnapshot());
   return saved;
 }
@@ -408,9 +432,8 @@ function updateTray(snapshot: GuardStateSnapshot) {
     { type: 'separator' },
     {
       label: '退出 CleanKeeper',
-      click: async () => {
+      click: () => {
         isQuitting = true;
-        await guardEngine.stopWatching();
         app.quit();
       },
     },
@@ -580,7 +603,8 @@ if (gotSingleInstanceLock) {
 
   const initCfg = configStore.get();
   const isAutoStart = process.argv.includes('--autostart');
-  const startHidden = Boolean(isAutoStart && initCfg.policy.silentOnGuard);
+  const hasSession = Boolean(authStore.getCachedSession());
+  const startHidden = Boolean(isAutoStart && initCfg.policy.silentOnGuard && hasSession);
 
   applyLoginItemSetting(Boolean(initCfg.policy.autoStartOnLogin));
   createWindow(startHidden);
@@ -593,7 +617,7 @@ if (gotSingleInstanceLock) {
 
   guardEngine.on('state', (snapshot: GuardStateSnapshot) => {
     updateTray(snapshot);
-    mainWindow?.webContents.send('ck:state', snapshot);
+    sendToRenderer('ck:state', snapshot);
   });
 
   guardEngine.on('tripped', (reason: string) => {
@@ -616,7 +640,7 @@ if (gotSingleInstanceLock) {
   });
 
   authStore.onSessionChange((sess) => {
-    mainWindow?.webContents.send('ck:session', sess);
+    sendToRenderer('ck:session', sess);
   });
 
   registerIpc();
@@ -625,13 +649,11 @@ if (gotSingleInstanceLock) {
   void guardEngine.inspectNow(false);
   void guardEngine.refreshProcesses();
 
-  if (initCfg.policy.autoGuardOnStart && authStore.getCachedSession()) {
+  if (initCfg.policy.autoGuardOnStart && hasSession) {
     setTimeout(() => {
-      void guardEngine.startWatching().then((snap) => {
-        if (snap.status === 'watching' && configStore.get().policy.silentOnGuard) {
-          hideToSilentBackground();
-        }
-      });
+      if (configStore.get().policy.autoGuardOnStart && authStore.getCachedSession()) {
+        void guardEngine.startWatching();
+      }
     }, 800);
   }
 
@@ -646,9 +668,14 @@ if (gotSingleInstanceLock) {
   });
 }
 
-app.on('before-quit', async () => {
+app.on('before-quit', (event) => {
   isQuitting = true;
-  if (guardEngine) {
-    await guardEngine.stopWatching();
-  }
+  if (quitCleanupDone || !guardEngine) return;
+  event.preventDefault();
+  quitCleanupDone = true;
+  const cleanup = guardEngine.stopWatching().catch(() => {});
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 4500));
+  void Promise.race([cleanup, timeout]).finally(() => {
+    app.quit();
+  });
 });

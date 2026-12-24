@@ -151,6 +151,7 @@ export default function NetCoffeeEmbed({ url, isDark, refreshToken, onOpenArticl
   };
 
   useEffect(() => {
+    if (loadFailed) return;
     const el = webviewRef.current;
     if (!el) return;
     domReadyRef.current = false;
@@ -204,7 +205,7 @@ export default function NetCoffeeEmbed({ url, isDark, refreshToken, onOpenArticl
       el.removeEventListener('did-fail-load', onFail as EventListener);
       el.removeEventListener('console-message', onConsole as EventListener);
     };
-  }, [url]);
+  }, [url, loadFailed]);
 
   useEffect(() => {
     const el = webviewRef.current;
@@ -234,12 +235,8 @@ export default function NetCoffeeEmbed({ url, isDark, refreshToken, onOpenArticl
           <span>无法连接到 Net.Coffee 诊断页面，请检查网络或代理</span>
           <button
             onClick={() => {
-              setLoadFailed(false);
               setLoading(true);
-              try {
-                webviewRef.current?.reload();
-              } catch {
-              }
+              setLoadFailed(false);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2E2E7] bg-white px-3.5 py-1.5 text-xs font-medium text-neutral-800 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#242426] dark:text-neutral-200"
           >

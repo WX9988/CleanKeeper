@@ -1292,11 +1292,17 @@ export default function OverviewPage({
                           <HoverTip text="连带监控并熔断该应用派生的所有子进程">
                             <button
                               onClick={() => {
-                                const nextApps = config.apps.map((a) =>
-                                  a.id === app.id
-                                    ? { ...a, includeProcessTree: !a.includeProcessTree }
-                                    : a
-                                );
+                                const exists = config.apps.some((a) => a.id === app.id);
+                                const nextApps = exists
+                                  ? config.apps.map((a) =>
+                                      a.id === app.id
+                                        ? { ...a, includeProcessTree: !a.includeProcessTree }
+                                        : a
+                                    )
+                                  : [
+                                      ...config.apps,
+                                      { ...app, includeProcessTree: !app.includeProcessTree },
+                                    ];
                                 void onUpdateConfig({ ...config, apps: nextApps });
                               }}
                               className={`rounded-md border px-2 py-0.5 text-[11px] font-medium ${

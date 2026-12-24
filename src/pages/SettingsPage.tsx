@@ -417,7 +417,7 @@ export default function SettingsPage({
                   启动守护后静默后台运行
                 </span>
                 <InfoTip
-                  text="开启守护后自动隐藏主窗口与任务栏图标（macOS 隐藏程序坞图标），右键托盘可随时查看状态、改设置或唤回主界面"
+                  text="手动点击启动守护或开机自启后自动隐藏至后台托盘（macOS 隐藏程序坞图标），右键托盘可随时查看状态、改设置或唤回主界面"
                   align="left"
                 />
               </div>
