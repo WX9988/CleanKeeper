@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>CleanKeeper 安全人机校验</title>
+  <title>安全人机校验</title>
   <script src="../config.js"></script>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -40,6 +40,11 @@
       const reqId = (params.get('reqId') || '').trim().slice(0, 64);
       const statusEl = document.getElementById('status-msg');
       const targetOrigin = window.location.origin;
+      const rawParentOrigin = (params.get('parentOrigin') || '').trim();
+      const parentPort = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(rawParentOrigin);
+      const parentOrigin = parentPort && Number(parentPort[1]) <= 65535
+        ? rawParentOrigin
+        : targetOrigin;
 
       function emitSignal(payload) {
         const msg = { ...payload, action, reqId };
@@ -48,7 +53,7 @@
         } catch (_) {}
         try {
           if (window.parent && window.parent !== window) {
-            window.parent.postMessage(msg, targetOrigin);
+            window.parent.postMessage(msg, parentOrigin);
           }
         } catch (_) {}
       }
