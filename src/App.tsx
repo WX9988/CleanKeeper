@@ -229,10 +229,12 @@ export default function App() {
   };
 
   const handleLockCurrentIp = async () => {
-    if (!state.lastReport?.defaultIp) return;
+    const currentIp = state.lastReport?.defaultIp?.trim() || '';
+    if (!currentIp) return;
+    const isAlreadyLocked = config.policy.lockedIp.trim() === currentIp;
     await updateConfig({
       ...config,
-      policy: { ...config.policy, lockedIp: state.lastReport.defaultIp },
+      policy: { ...config.policy, lockedIp: isAlreadyLocked ? '' : currentIp },
     });
   };
 

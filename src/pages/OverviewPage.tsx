@@ -619,18 +619,26 @@ export default function OverviewPage({
             '检查代理客户端是否开启了「自动选择 / 故障转移」导致节点跳变。',
             '如果你是主动更换了新节点，点击下方按钮更新锁定为当前 IP 即可。',
           ]
-        : !lockedIp
-        ? ['确认当前节点稳定干净后，点击下方按钮一键锁定为基准 IP。']
-        : undefined,
+        : lockedIp
+        ? ['若你准备手动切换代理节点，可先点击下方按钮解除 IP 锁定，换好后再重新锁定。']
+        : ['确认当前节点稳定干净后，点击下方按钮一键锁定为基准 IP。'],
       actionButton:
-        report?.defaultIp && lockedIp !== report.defaultIp
-          ? {
-              label: ipDrifted ? '更新锁定为当前 IP' : '一键锁定当前 IP',
-              onClick: () => {
-                onLockCurrentIp();
-                setSelectedDefenseKey(null);
-              },
-            }
+        report?.defaultIp
+          ? lockedIp === report.defaultIp
+            ? {
+                label: '解除 IP 锁定',
+                onClick: () => {
+                  onLockCurrentIp();
+                  setSelectedDefenseKey(null);
+                },
+              }
+            : {
+                label: ipDrifted ? '更新锁定为当前 IP' : '一键锁定当前 IP',
+                onClick: () => {
+                  onLockCurrentIp();
+                  setSelectedDefenseKey(null);
+                },
+              }
           : undefined,
     },
     {
@@ -931,12 +939,26 @@ export default function OverviewPage({
 
           <div className="flex items-center gap-2.5">
             {report?.defaultIp && (
-              <HoverTip text="将当前出口 IP 设为锁定基准，若出口 IP 发生漂移则立即熔断">
+              <HoverTip
+                text={
+                  lockedIp === report.defaultIp
+                    ? '已锁定当前出口 IP，再次点击可解除锁定'
+                    : '将当前出口 IP 设为锁定基准，若出口 IP 发生漂移则立即熔断'
+                }
+              >
                 <button
                   onClick={onLockCurrentIp}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-4 py-2 text-[13px] font-medium text-neutral-800 transition-colors hover:bg-neutral-100 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-100 dark:hover:bg-[#3A3A3C]"
+                  className={
+                    lockedIp === report.defaultIp
+                      ? 'inline-flex items-center gap-1.5 rounded-xl border border-[#34C759]/40 bg-[#34C759]/10 px-4 py-2 text-[13px] font-medium text-[#1F7A36] transition-colors hover:bg-[#34C759]/20 dark:border-[#30D158]/40 dark:bg-[#30D158]/15 dark:text-[#6EE7B7] dark:hover:bg-[#30D158]/25'
+                      : 'inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-4 py-2 text-[13px] font-medium text-neutral-800 transition-colors hover:bg-neutral-100 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-100 dark:hover:bg-[#3A3A3C]'
+                  }
                 >
-                  <Lock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+                  {lockedIp === report.defaultIp ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+                  )}
                   {lockedIp === report.defaultIp ? '已锁定' : '锁定 IP'}
                 </button>
               </HoverTip>
