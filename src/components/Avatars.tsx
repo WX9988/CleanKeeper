@@ -41,6 +41,16 @@ export function normalizeAvatarId(avatarId?: string): string {
   return AVATAR_OPTIONS.some((a) => a.id === mappedId) ? mappedId : AVATAR_OPTIONS[0].id;
 }
 
+export function getAvatarLabel(avatarId?: string): string {
+  const normalized = normalizeAvatarId(avatarId);
+  return (AVATAR_OPTIONS.find((a) => a.id === normalized) || AVATAR_OPTIONS[0]).label;
+}
+
+export function isPresetAvatarLabel(name?: string): boolean {
+  const trimmed = (name || '').trim();
+  return !trimmed || AVATAR_OPTIONS.some((a) => a.label === trimmed);
+}
+
 export function UserAvatar({ avatarId, size = 30 }: { avatarId?: string; size?: number }) {
   const normalized = normalizeAvatarId(avatarId);
   const found = AVATAR_OPTIONS.find((a) => a.id === normalized) || AVATAR_OPTIONS[0];

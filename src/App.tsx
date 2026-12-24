@@ -33,7 +33,13 @@ import {
   UserSession,
 } from './types';
 import { CleanKeeperLogo } from './components/BrandLogo';
-import { AVATAR_OPTIONS, normalizeAvatarId, UserAvatar } from './components/Avatars';
+import {
+  AVATAR_OPTIONS,
+  getAvatarLabel,
+  isPresetAvatarLabel,
+  normalizeAvatarId,
+  UserAvatar,
+} from './components/Avatars';
 import { CommunityQrCode } from './components/Primitives';
 import { HoverTip } from './components/Tooltip';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -260,7 +266,8 @@ export default function App() {
   };
 
   const handleSaveProfile = async () => {
-    const updated = await window.cleanKeeper.updateProfile(editName, editAvatar);
+    const effectiveName = editName.trim() || getAvatarLabel(editAvatar);
+    const updated = await window.cleanKeeper.updateProfile(effectiveName, editAvatar);
     if (updated) setSession(updated);
     setShowProfileModal(false);
   };
@@ -621,7 +628,13 @@ export default function App() {
                 <button
                   key={av.id}
                   type="button"
-                  onClick={() => setEditAvatar(av.id)}
+                  onClick={() => {
+                    setEditAvatar(av.id);
+                    const emailPrefix = (session.email || '').split('@')[0];
+                    if (isPresetAvatarLabel(editName) || editName.trim() === emailPrefix) {
+                      setEditName(av.label);
+                    }
+                  }}
                   className={`flex flex-col items-center gap-1 rounded-xl p-2 transition-colors ${
                     editAvatar === av.id
                       ? 'bg-[#4285F4]/10 ring-2 ring-[#4285F4]'
@@ -639,7 +652,7 @@ export default function App() {
             <input
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
-              placeholder="输入昵称"
+              placeholder={`昵称（默认：${getAvatarLabel(editAvatar)}，可修改）`}
               className="mb-4 w-full rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3 py-2 text-sm text-neutral-900 focus:border-[#34C759] focus:outline-none dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-white"
             />
 

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AuthClientConfig, UserSession } from '../types';
 import { CleanKeeperLogo } from '../components/BrandLogo';
-import { AVATAR_OPTIONS, UserAvatar } from '../components/Avatars';
+import { AVATAR_OPTIONS, getAvatarLabel, isPresetAvatarLabel, UserAvatar } from '../components/Avatars';
 import HumanVerifyBox from '../components/HumanVerifyBox';
 
 interface Props {
@@ -15,8 +15,8 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [avatarId, setAvatarId] = useState('dario');
+  const [displayName, setDisplayName] = useState(() => getAvatarLabel('dario'));
 
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   const [captchaReset, setCaptchaReset] = useState(0);
@@ -73,6 +73,7 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
 
     setSendingOtp(true);
     try {
+      const effectiveName = displayName.trim() || getAvatarLabel(avatarId);
       const res =
         mode === 'reset'
           ? await window.cleanKeeper.sendResetCode(email, captchaToken)
@@ -80,7 +81,7 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
               email,
               password,
               captchaToken,
-              displayName,
+              effectiveName,
               avatarId
             );
       if (!res.ok) {
@@ -120,11 +121,12 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
 
     setSubmitting(true);
     try {
+      const effectiveName = displayName.trim() || getAvatarLabel(avatarId);
       const res =
         mode === 'login'
           ? await window.cleanKeeper.login(email, password, captchaToken || undefined)
           : mode === 'register'
-          ? await window.cleanKeeper.register(email, password, otpCode, displayName, avatarId)
+          ? await window.cleanKeeper.register(email, password, otpCode, effectiveName, avatarId)
           : await window.cleanKeeper.resetPassword(email, otpCode, password);
       if (!res.ok || !res.session) {
         setError(res.error || '操作失败');
@@ -200,7 +202,12 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
                     key={av.id}
                     type="button"
                     title={av.label}
-                    onClick={() => setAvatarId(av.id)}
+                    onClick={() => {
+                      setAvatarId(av.id);
+                      if (isPresetAvatarLabel(displayName)) {
+                        setDisplayName(av.label);
+                      }
+                    }}
                     className={`rounded-full p-0.5 transition-transform ${
                       avatarId === av.id
                         ? 'scale-110 ring-2 ring-[#4285F4]'
@@ -216,7 +223,7 @@ export default function AuthPage({ notice, onAuthenticated }: Props) {
                 type="text"
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder="昵称（选填）"
+                placeholder={`昵称（默认跟随头像：${getAvatarLabel(avatarId)}，可修改）`}
                 className="w-full rounded-xl border border-[#e5e5ea] bg-[#f9f9fb] px-3.5 py-2 text-sm text-neutral-900 placeholder-neutral-400 focus:border-[#34C759] focus:bg-white focus:outline-none dark:border-[#3a3a3c] dark:bg-[#242426] dark:text-white"
               />
             </>
