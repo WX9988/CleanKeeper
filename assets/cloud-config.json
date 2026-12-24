@@ -1,6 +1,6 @@
 {
   "appId": "cleankeeper",
-  "hubUrl": "https://cleankeeper-hub.cleankeeper-wx.workers.dev",
+  "hubUrl": "https://hub.kyxqai.com",
   "turnstileSiteKey": "0x4AAAAAAG8YpS6CvXmwtqX3",
-  "turnstileVerifyUrl": "https://cleankeeper-hub.cleankeeper-wx.workers.dev/verify/"
+  "turnstileVerifyUrl": "https://hub.kyxqai.com/verify/"
 }

@@ -20,13 +20,13 @@ const REQUIRE_PROXY_SECRET = Boolean(
   (Deno.env.get('REQUIRE_PROXY_SECRET') || '').trim().toLowerCase() === 'true'
 );
 const ALLOWED_ADMIN_ORIGINS = new Set(
-  (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev')
+  (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://hub.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
 );
 const ALLOWED_TURNSTILE_HOSTS = new Set(
-  (Deno.env.get('ALLOWED_TURNSTILE_HOSTS') || 'cleankeeper-hub.cleankeeper-wx.workers.dev')
+  (Deno.env.get('ALLOWED_TURNSTILE_HOSTS') || 'hub.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
@@ -48,7 +48,7 @@ export function resolveCorsOrigin(request: Request, isAdminRoute: boolean): stri
   if (!isAdminRoute) return '*';
   const reqOrigin = (request.headers.get('Origin') || '').trim();
   if (reqOrigin && ALLOWED_ADMIN_ORIGINS.has(reqOrigin)) return reqOrigin;
-  return Array.from(ALLOWED_ADMIN_ORIGINS)[0] || 'https://cleankeeper-hub.cleankeeper-wx.workers.dev';
+  return Array.from(ALLOWED_ADMIN_ORIGINS)[0] || 'https://hub.kyxqai.com';
 }
 
 export function verifyProxyOrigin(

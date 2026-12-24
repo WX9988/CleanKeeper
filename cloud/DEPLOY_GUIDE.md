@@ -8,12 +8,12 @@
   - 清洗客户端伪造头（`x-forwarded-for`、`x-real-ip`、`x-client-ip`、`x-ck-client-ip`、`x-ck-proxy-secret`），仅透传 Cloudflare 边缘真实 `cf-connecting-ip` 至 `X-CK-Client-IP` 并附带 `X-CK-Proxy-Secret`。
   - `/api/admin/*` 响应限制 CORS 为后台同源，不对外开放通配符跨域。
 - **核心业务网关**：`cloud/hub/{index.ts,admin.ts,utils.ts}`（Supabase Edge Function `hub`，部署参数 `verify_jwt: false`，由应用层校验用户/管理员可撤销会话与 `HUB_PROXY_SECRET`；生产环境缺失 `HUB_PROXY_SECRET` 时直接返回 `503` 拒绝就绪）。
-- **数据库**：Supabase PostgreSQL 17（15 张中台表全量开启 RLS 且显式收回 `PUBLIC`/`anon`/`authenticated` 表与序列权限，显式授予 `service_role` 最小运行权限；10 条核心关联外键统一为 `ON DELETE RESTRICT`；17 个 `SECURITY DEFINER` 函数均固定 `search_path = public, extensions, pg_temp`，仅授权 `service_role`）。
+- **数据库**：Supabase PostgreSQL 17（15 张中台表全量开启 RLS 且显式收回 `PUBLIC`/`anon`/`authenticated` 表与序列权限，显式授予 `service_role` 最小运行权限；10 条核心关联外键统一为 `ON DELETE RESTRICT`；19 个 `SECURITY DEFINER` 函数中，16 个 `rpc_*` 原子业务 RPC 与 1 个权益重放辅助函数 `fn_replay_user_entitlement` 固定 `search_path = public, extensions, pg_temp` 且仅授权 `service_role`，另 2 个删除保护触发器函数固定 `search_path = public, pg_temp` 并收回非特权角色权限）。
 
 ## 2. 数据库初始化与迁移基线
 
 ### 2.1 空库全新部署
-在 Supabase **SQL Editor** 直接完整执行 [`cloud/supabase-schema.sql`](./supabase-schema.sql)（单事务建表、约束、触发器、16 个原子 RPC 与精确角色授权）。
+在 Supabase **SQL Editor** 直接完整执行 [`cloud/supabase-schema.sql`](./supabase-schema.sql)（单事务建表、约束、触发器、19 个 `SECURITY DEFINER` 函数——含 16 个 `rpc_*` 原子业务 RPC、1 个权益重放辅助函数与 2 个删除保护触发器函数——及精确角色授权）。
 
 ### 2.2 已有旧库增量升级
 按已执行的迁移版本依次推进（已在 `c90a8bc` 基线上的项目**直接执行第 2 步**，不要重复执行第 1 步）：
@@ -58,13 +58,14 @@ ON CONFLICT (app_id) DO NOTHING;
 1. 在 Supabase Secrets（Edge Function Secrets）中设置：
    - `HUB_PROXY_SECRET`：32 字节随机密钥（与 Cloudflare Worker Secret 保持一致，防绕过 Worker 直连源站伪造来源 IP）
    - `REQUIRE_PROXY_SECRET`：`true`（强制缺失密钥时直接拒绝服务就绪）
-   - `ALLOWED_ADMIN_ORIGINS`：管理后台允许的源（如 `https://cleankeeper-hub.cleankeeper-wx.workers.dev,https://yourdomain.com`）
-   - `ALLOWED_TURNSTILE_HOSTS`：允许的 Turnstile 桥接页主机名（逗号分隔，服务端强制要求 `hostname` 与 `action=otp_auth` 存在且匹配）
+   - `ALLOWED_ADMIN_ORIGINS`：管理后台允许的源（如 `https://hub.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev`）
+   - `ALLOWED_TURNSTILE_HOSTS`：允许的 Turnstile 桥接页主机名（逗号分隔，如 `hub.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev`，服务端强制要求 `hostname` 与 `action=otp_auth` 存在且匹配）
 2. 部署 `cloud/hub/{index.ts,admin.ts,utils.ts}` 为 Edge Function `hub`（`verify_jwt = false`）。
 
 ## 4. Cloudflare Worker + 静态资源部署
 
 1. 在 Cloudflare Worker 绑定：
+   - 自定义域名：统一云端中台入口 `https://hub.kyxqai.com`（含 `/admin/` 与 `/verify/`）、CleanKeeper 专属官网入口 `https://ck.kyxqai.com`
    - Static Assets 目录：`website/`（包含官网首页、`/admin/` 控制台、`/verify/` Turnstile 桥接页）
    - Secret：`HUB_PROXY_SECRET`（与 Supabase Edge 一致）
 2. 上传 `cloud/cf-worker.mjs` 作为 Worker 入口。

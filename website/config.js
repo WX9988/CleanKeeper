@@ -1,7 +1,7 @@
 window.CK_SITE_CONFIG = {
   githubRepo: 'WX9988/CleanKeeper',
-  hubUrl: 'https://cleankeeper-hub.cleankeeper-wx.workers.dev',
-  apiBaseUrl: 'https://cleankeeper-hub.cleankeeper-wx.workers.dev',
+  hubUrl: 'https://hub.kyxqai.com',
+  apiBaseUrl: 'https://hub.kyxqai.com',
   turnstileSiteKey: '0x4AAAAAAG8YpS6CvXmwtqX3',
   version: '1.0.0',
 };

@@ -6,10 +6,10 @@
 
 | 参数 | 值 |
 | --- | --- |
-| `HUB_BASE_URL` | `https://cleankeeper-hub.cleankeeper-wx.workers.dev` |
+| `HUB_BASE_URL` | `https://hub.kyxqai.com` |
 | `APP_ID`（灵犀） | `lingxi`（其他新软件填后台创建的唯一英文 ID） |
 | `TURNSTILE_SITE_KEY` | `0x4AAAAAAG8YpS6CvXmwtqX3`（建议优先读取 `/api/app-config` 动态下发值） |
-| Turnstile 桥接页 | `https://cleankeeper-hub.cleankeeper-wx.workers.dev/verify/?sitekey=<SITE_KEY>&action=otp_auth` |
+| Turnstile 桥接页 | `https://hub.kyxqai.com/verify/?sitekey=<SITE_KEY>&action=otp_auth` |
 
 ## 2. 完整标准接口契约（v4）
 
