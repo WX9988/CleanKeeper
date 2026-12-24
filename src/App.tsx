@@ -718,6 +718,17 @@ export default function App() {
               <span className="text-[11px] text-neutral-400">
                 微信扫码添加好友，备注 CleanKeeper 即可交流入群
               </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCommunityModal(false);
+                  setShowFeedbackModal(true);
+                }}
+                className="mt-1 inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3.5 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-[#FF9500]" />
+                <span>在线提交 Bug 反馈或功能建议</span>
+              </button>
             </div>
           </div>
         </div>
@@ -883,6 +894,10 @@ export default function App() {
           state={state}
           session={session}
           onClose={() => setShowFeedbackModal(false)}
+          onOpenCommunity={() => {
+            setShowFeedbackModal(false);
+            setShowCommunityModal(true);
+          }}
         />
       )}
     </div>

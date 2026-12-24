@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, X } from 'lucide-react';
+import { CheckCircle2, Users, X } from 'lucide-react';
 import {
   AppMetaInfo,
   CleanKeeperConfig,
@@ -14,6 +14,7 @@ interface Props {
   state: GuardStateSnapshot;
   session: UserSession;
   onClose: () => void;
+  onOpenCommunity?: () => void;
 }
 
 const CATEGORIES: Array<{ id: FeedbackCategory; label: string }> = [
@@ -29,7 +30,13 @@ function formatPlatformName(platform?: string): string {
   return platform || 'Desktop';
 }
 
-export default function FeedbackModal({ config, state, session, onClose }: Props) {
+export default function FeedbackModal({
+  config,
+  state,
+  session,
+  onClose,
+  onOpenCommunity,
+}: Props) {
   const [category, setCategory] = useState<FeedbackCategory>('bug');
   const [content, setContent] = useState('');
   const [contact, setContact] = useState(session.email || '');
@@ -146,13 +153,25 @@ export default function FeedbackModal({ config, state, session, onClose }: Props
                 编号：{submitted.id.slice(0, 8)}
               </div>
             )}
-            <button
-              type="button"
-              onClick={onClose}
-              className="mt-6 rounded-xl bg-[#34C759] px-7 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851]"
-            >
-              完成
-            </button>
+            <div className="mt-6 flex items-center gap-2.5">
+              {onOpenCommunity && (
+                <button
+                  type="button"
+                  onClick={onOpenCommunity}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#4285F4]/30 bg-[#4285F4]/10 px-4 py-2 text-xs font-medium text-[#2563EB] transition-colors hover:bg-[#4285F4]/18 dark:text-[#60A5FA]"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>加入 AI 交流社群</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl bg-[#34C759] px-7 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851]"
+              >
+                完成
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 px-6 py-5">
@@ -253,22 +272,37 @@ export default function FeedbackModal({ config, state, session, onClose }: Props
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={onClose}
-                className="rounded-xl border border-[#E2E2E7] bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
-              >
-                取消
-              </button>
-              <button
-                type="submit"
-                disabled={!canSubmit}
-                className="rounded-xl bg-[#4285F4] px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#3374e0] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {submitting ? '提交中...' : '提交反馈'}
-              </button>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {onOpenCommunity ? (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onOpenCommunity}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-[#4285F4] transition-colors hover:underline disabled:opacity-50 dark:text-[#60A5FA]"
+                >
+                  <Users className="h-3.5 w-3.5" />
+                  <span>进交流社群讨论</span>
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={onClose}
+                  className="rounded-xl border border-[#E2E2E7] bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={!canSubmit}
+                  className="rounded-xl bg-[#4285F4] px-5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#3374e0] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {submitting ? '提交中...' : '提交反馈'}
+                </button>
+              </div>
             </div>
           </form>
         )}
