@@ -4,7 +4,7 @@
 
 CleanKeeper 专为需要稳定纯净海外网络环境的 AI 客户端与开发者工具打造（如 Claude Desktop、Orca、Claude Code CLI、Cursor、ChatGPT 等），将 **8 项实时隔离防线、三层冷启动防泄露锁、毫秒级防封熔断** 与 **11 项专业网络诊断工具** 融于一个简约清爽的桌面客户端中。
 
-- **官网与下载**：https://ck.kyxqai.com
+- **官网与下载**：https://cleankeeper.kyxqai.com
 - **开源协议**：MIT License · 全部开源 · 永久免费
 
 ---

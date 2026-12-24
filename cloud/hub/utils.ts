@@ -20,13 +20,13 @@ const REQUIRE_PROXY_SECRET = Boolean(
   (Deno.env.get('REQUIRE_PROXY_SECRET') || '').trim().toLowerCase() === 'true'
 );
 const ALLOWED_ADMIN_ORIGINS = new Set(
-  (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://hub.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev')
+  (Deno.env.get('ALLOWED_ADMIN_ORIGINS') || 'https://hub.kyxqai.com,https://cleankeeper.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean)
 );
 const ALLOWED_TURNSTILE_HOSTS = new Set(
-  (Deno.env.get('ALLOWED_TURNSTILE_HOSTS') || 'hub.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev')
+  (Deno.env.get('ALLOWED_TURNSTILE_HOSTS') || 'hub.kyxqai.com,cleankeeper.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev')
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)

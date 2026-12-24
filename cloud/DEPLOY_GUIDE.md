@@ -58,14 +58,14 @@ ON CONFLICT (app_id) DO NOTHING;
 1. 在 Supabase Secrets（Edge Function Secrets）中设置：
    - `HUB_PROXY_SECRET`：32 字节随机密钥（与 Cloudflare Worker Secret 保持一致，防绕过 Worker 直连源站伪造来源 IP）
    - `REQUIRE_PROXY_SECRET`：`true`（强制缺失密钥时直接拒绝服务就绪）
-   - `ALLOWED_ADMIN_ORIGINS`：管理后台允许的源（如 `https://hub.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev`）
-   - `ALLOWED_TURNSTILE_HOSTS`：允许的 Turnstile 桥接页主机名（逗号分隔，如 `hub.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev`，服务端强制要求 `hostname` 与 `action=otp_auth` 存在且匹配）
+   - `ALLOWED_ADMIN_ORIGINS`：管理后台允许的源（如 `https://hub.kyxqai.com,https://cleankeeper.kyxqai.com,https://ck.kyxqai.com,https://cleankeeper-hub.cleankeeper-wx.workers.dev`）
+   - `ALLOWED_TURNSTILE_HOSTS`：允许的 Turnstile 桥接页主机名（逗号分隔，如 `hub.kyxqai.com,cleankeeper.kyxqai.com,ck.kyxqai.com,cleankeeper-hub.cleankeeper-wx.workers.dev`，服务端强制要求 `hostname` 与 `action=otp_auth` 存在且匹配）
 2. 部署 `cloud/hub/{index.ts,admin.ts,utils.ts}` 为 Edge Function `hub`（`verify_jwt = false`）。
 
 ## 4. Cloudflare Worker + 静态资源部署
 
 1. 在 Cloudflare Worker 绑定：
-   - 自定义域名：统一云端中台入口 `https://hub.kyxqai.com`（含 `/admin/` 与 `/verify/`）、CleanKeeper 专属官网入口 `https://ck.kyxqai.com`
+   - 自定义域名：统一云端中台入口 `https://hub.kyxqai.com`（含 `/admin/` 与 `/verify/`）、CleanKeeper 专属官网入口 `https://cleankeeper.kyxqai.com`（同时保留 `https://ck.kyxqai.com` 兼容）
    - Static Assets 目录：`website/`（包含官网首页、`/admin/` 控制台、`/verify/` Turnstile 桥接页）
    - Secret：`HUB_PROXY_SECRET`（与 Supabase Edge 一致）
 2. 上传 `cloud/cf-worker.mjs` 作为 Worker 入口。
