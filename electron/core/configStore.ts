@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { app } from 'electron';
-import { AppRegion, CleanKeeperConfig, ProtectedApp } from '../types';
+import { AppRegion, CleanKeeperConfig, ProtectedApp, ProxyMode } from '../types';
 
 const OVERSEAS_PUBLISHERS_RE =
   /(microsoft|google|apple|adobe|nvidia|intel|amd|vmware|oracle|jetbrains|github|openai|anthropic|claude|cursor|telegram|discord|slack|zoom|notion|figma|spotify|steam|epic|blender|python|node\.?js|git\b|docker|vscode|visual studio|office|msedge|edge|chrome|firefox|opera|brave|clash|flclash|v2ray|sing-box|orca|gemini|grok|chatgpt|comfyui|wallpaper engine|7-zip|media player|k-lite|hp |fujifilm|antigravity)/i;
@@ -111,6 +111,7 @@ export const DEFAULT_APPS: ProtectedApp[] = [
 export const DEFAULT_CONFIG: CleanKeeperConfig = {
   policy: {
     mode: 'lite',
+    proxyMode: 'rule',
     checkIntervalSec: 15,
     minPurityScore: 60,
     lockedIp: '',
@@ -183,9 +184,18 @@ export class ConfigStore {
           });
         }
         const rawPolicy = (parsed.policy || {}) as Record<string, unknown>;
+        const resolvedProxyMode: ProxyMode =
+          rawPolicy.proxyMode === 'rule' ||
+          rawPolicy.proxyMode === 'global' ||
+          rawPolicy.proxyMode === 'direct'
+            ? rawPolicy.proxyMode
+            : rawPolicy.requireConsistentExit === true
+            ? 'global'
+            : DEFAULT_CONFIG.policy.proxyMode;
         return {
           policy: {
             mode: rawPolicy.mode === 'strict' ? 'strict' : 'lite',
+            proxyMode: resolvedProxyMode,
             checkIntervalSec:
               typeof rawPolicy.checkIntervalSec === 'number'
                 ? rawPolicy.checkIntervalSec
@@ -208,7 +218,7 @@ export class ConfigStore {
             requireConsistentExit:
               typeof rawPolicy.requireConsistentExit === 'boolean'
                 ? rawPolicy.requireConsistentExit
-                : DEFAULT_CONFIG.policy.requireConsistentExit,
+                : resolvedProxyMode === 'global',
             watchInterfaceChanges:
               typeof rawPolicy.watchInterfaceChanges === 'boolean'
                 ? rawPolicy.watchInterfaceChanges

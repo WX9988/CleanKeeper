@@ -191,8 +191,13 @@ export default function App() {
   }
 
   const updateConfig = async (next: CleanKeeperConfig) => {
+    const prevProxyMode = config.policy.proxyMode || 'rule';
+    const nextProxyMode = next.policy.proxyMode || 'rule';
     setConfig(next);
     await window.cleanKeeper.saveConfig(next);
+    if (prevProxyMode !== nextProxyMode) {
+      void handleInspect();
+    }
   };
 
   const handleInspect = async () => {

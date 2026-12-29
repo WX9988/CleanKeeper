@@ -1,4 +1,5 @@
 export type GuardMode = 'lite' | 'strict';
+export type ProxyMode = 'rule' | 'global' | 'direct';
 export type TripAction = 'kill_process' | 'firewall_block' | 'disable_network';
 export type GuardStatus = 'idle' | 'watching' | 'tripped';
 export type HealthVerdict = 'clean' | 'caution' | 'danger' | 'unknown';
@@ -99,6 +100,7 @@ export interface SendOtpResult {
 
 export interface GuardPolicy {
   mode: GuardMode;
+  proxyMode: ProxyMode;
   checkIntervalSec: number;
   minPurityScore: number;
   lockedIp: string;
@@ -122,7 +124,9 @@ export interface CleanKeeperConfig {
 
 export interface IpInspectionReport {
   checkedAt: string;
+  proxyMode: ProxyMode;
   defaultIp: string | null;
+  directIp: string | null;
   cloudflareIp: string | null;
   cloudflareLoc: string | null;
   cloudflareColo: string | null;
@@ -299,6 +303,7 @@ export interface FeedbackDiagnosticsSummary {
   appVersion: string;
   guardStatus: GuardStatus;
   guardMode: GuardMode;
+  proxyMode: ProxyMode;
   tripAction: TripAction;
   verdict: HealthVerdict;
   purityScore: number | null;

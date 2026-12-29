@@ -64,11 +64,17 @@ export default function FeedbackModal({
   const platformLabel = formatPlatformName(appMeta?.platform || state.platform);
   const versionLabel = `v${appMeta?.version || '1.0.0'}`;
   const modeLabel = config.policy.mode === 'strict' ? '严格模式' : '轻量模式';
+  const proxyModeLabel =
+    config.policy.proxyMode === 'global'
+      ? '全局代理'
+      : config.policy.proxyMode === 'direct'
+      ? '直连模式'
+      : '规则分流';
   const scoreLabel =
     typeof state.lastReport?.purityScore === 'number'
       ? `评分 ${state.lastReport.purityScore}`
       : '未体检';
-  const diagPreview = `${platformLabel} · ${versionLabel} · ${modeLabel} · ${scoreLabel}`;
+  const diagPreview = `${platformLabel} · ${versionLabel} · ${proxyModeLabel} · ${modeLabel} · ${scoreLabel}`;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

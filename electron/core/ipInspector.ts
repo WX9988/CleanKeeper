@@ -1,7 +1,13 @@
 import dns from 'dns';
 import net from 'net';
 import os from 'os';
-import { CustomIpLookupResult, GuardPolicy, HealthVerdict, IpInspectionReport } from '../types';
+import {
+  CustomIpLookupResult,
+  GuardPolicy,
+  HealthVerdict,
+  IpInspectionReport,
+  ProxyMode,
+} from '../types';
 
 const CHINA_ISP_IPV6_RE = /^(2408|2409|240e|2400:da00|2402:4e00|240c):/i;
 
@@ -196,12 +202,33 @@ interface PrimaryIpInfo {
 
 const ipInfoCache = new Map<string, { data: PrimaryIpInfo; expiresAt: number }>();
 
-async function queryIpApiCom(): Promise<PrimaryIpInfo | null> {
+function createEmptyIpInfo(ip: string | null): PrimaryIpInfo {
+  return {
+    ip,
+    countryCode: null,
+    countryName: null,
+    regionName: null,
+    city: null,
+    asn: null,
+    org: null,
+    timezone: null,
+    offsetSec: null,
+    ipType: 'unknown',
+    isDatacenter: false,
+    isProxy: false,
+    isVpn: false,
+    isTor: false,
+    isCrawler: false,
+    isAbuser: false,
+  };
+}
+
+async function queryIpApiCom(targetIp?: string): Promise<PrimaryIpInfo | null> {
   try {
-    const res = await fetchWithTimeout(
-      'http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,timezone,offset,isp,org,as,proxy,hosting,query',
-      5000
-    );
+    const endpoint = targetIp
+      ? `http://ip-api.com/json/${encodeURIComponent(targetIp)}?fields=status,country,countryCode,regionName,city,timezone,offset,isp,org,as,proxy,hosting,query`
+      : 'http://ip-api.com/json/?fields=status,country,countryCode,regionName,city,timezone,offset,isp,org,as,proxy,hosting,query';
+    const res = await fetchWithTimeout(endpoint, 5000);
     if (!res.ok) return null;
     const d = (await res.json()) as Record<string, any>;
     if (!d || d.status !== 'success' || !d.query) return null;
@@ -230,9 +257,12 @@ async function queryIpApiCom(): Promise<PrimaryIpInfo | null> {
   }
 }
 
-async function queryIpWhoIs(): Promise<PrimaryIpInfo | null> {
+async function queryIpWhoIs(targetIp?: string): Promise<PrimaryIpInfo | null> {
   try {
-    const res = await fetchWithTimeout('https://ipwho.is/', 5000);
+    const endpoint = targetIp
+      ? `https://ipwho.is/${encodeURIComponent(targetIp)}`
+      : 'https://ipwho.is/';
+    const res = await fetchWithTimeout(endpoint, 5000);
     if (!res.ok) return null;
     const d = (await res.json()) as Record<string, any>;
     if (!d || d.success === false || !d.ip) return null;
@@ -280,54 +310,51 @@ async function queryChinaSplitExit(): Promise<{ ip: string | null; location: str
   return { ip: null, location: null };
 }
 
-async function queryPrimaryIpInfo(knownIp: string | null, forceRefresh = false): Promise<PrimaryIpInfo> {
-  if (!forceRefresh && knownIp) {
-    const cached = ipInfoCache.get(knownIp);
-    if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
-    }
-  }
-
+async function queryRegularPrimaryIpInfo(): Promise<PrimaryIpInfo | null> {
   const [fromIpApiCom, fromIpWhoIs] = await Promise.all([queryIpApiCom(), queryIpWhoIs()]);
   const base = fromIpApiCom || fromIpWhoIs;
+  if (!base) return null;
 
-  if (!base) {
-    return {
-      ip: knownIp,
-      countryCode: null,
-      countryName: null,
-      regionName: null,
-      city: null,
-      asn: null,
-      org: null,
-      timezone: null,
-      offsetSec: null,
-      ipType: 'unknown',
-      isDatacenter: false,
-      isProxy: false,
-      isVpn: false,
-      isTor: false,
-      isCrawler: false,
-      isAbuser: false,
-    };
-  }
+  const sameIpWhoIs =
+    fromIpApiCom && fromIpWhoIs && fromIpApiCom.ip === fromIpWhoIs.ip ? fromIpWhoIs : null;
 
   const merged: PrimaryIpInfo = {
     ...base,
-    countryName: base.countryName || fromIpWhoIs?.countryName || null,
-    regionName: base.regionName || fromIpWhoIs?.regionName || null,
-    city: base.city || fromIpWhoIs?.city || null,
-    asn: base.asn || fromIpWhoIs?.asn || null,
-    org: base.org || fromIpWhoIs?.org || null,
-    timezone: base.timezone || fromIpWhoIs?.timezone || null,
-    offsetSec: base.offsetSec ?? fromIpWhoIs?.offsetSec ?? null,
-    isDatacenter: base.isDatacenter || Boolean(fromIpWhoIs?.isDatacenter),
+    countryName: base.countryName || sameIpWhoIs?.countryName || null,
+    regionName: base.regionName || sameIpWhoIs?.regionName || null,
+    city: base.city || sameIpWhoIs?.city || null,
+    asn: base.asn || sameIpWhoIs?.asn || null,
+    org: base.org || sameIpWhoIs?.org || null,
+    timezone: base.timezone || sameIpWhoIs?.timezone || null,
+    offsetSec: base.offsetSec ?? sameIpWhoIs?.offsetSec ?? null,
+    isDatacenter: base.isDatacenter || Boolean(sameIpWhoIs?.isDatacenter),
   };
 
   if (merged.ip) {
     ipInfoCache.set(merged.ip, { data: merged, expiresAt: Date.now() + 5 * 60 * 1000 });
   }
   return merged;
+}
+
+async function queryIpInfoByIp(ip: string, forceRefresh = false): Promise<PrimaryIpInfo> {
+  const normalizedIp = ip.trim();
+  if (!normalizedIp) return createEmptyIpInfo(null);
+
+  if (!forceRefresh) {
+    const cached = ipInfoCache.get(normalizedIp);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+  }
+
+  const fromIpApiCom = await queryIpApiCom(normalizedIp);
+  const resolved = fromIpApiCom || (await queryIpWhoIs(normalizedIp));
+  if (!resolved) {
+    return createEmptyIpInfo(normalizedIp);
+  }
+
+  ipInfoCache.set(normalizedIp, { data: resolved, expiresAt: Date.now() + 5 * 60 * 1000 });
+  return resolved;
 }
 
 interface CloudflareTraceInfo {
@@ -488,6 +515,7 @@ export async function runIpInspection(
   forceRefresh = false
 ): Promise<IpInspectionReport> {
   const checkedAt = new Date().toISOString();
+  const proxyMode: ProxyMode = policy.proxyMode || 'rule';
   const dnsServers = dns.getServers();
   const dnsProvider = identifyDnsProvider(dnsServers);
   const hostSec = inspectHostNetworkSecurity();
@@ -497,11 +525,12 @@ export async function runIpInspection(
   const localOffsetLabel = formatUtcOffset(localOffsetSec);
   const localTimezone = localOffsetLabel ? `${localTzId} (${localOffsetLabel})` : localTzId;
 
-  const [cf, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
+  const [cf, regularPrimary, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
     queryCloudflareTrace(),
+    queryRegularPrimaryIpInfo(),
     queryChinaSplitExit(),
     queryDnsExit(),
-    checkProxyPortAlive(policy.proxyAddress),
+    proxyMode === 'direct' ? Promise.resolve(null) : checkProxyPortAlive(policy.proxyAddress),
     queryOutboundIpv6(),
   ]);
 
@@ -513,21 +542,46 @@ export async function runIpInspection(
   const dnsGeoLooksChina = Boolean(dnsExit.geo && /\bchina\b/i.test(dnsExit.geo));
   const dnsLeakWarning = hasRawDomesticOsDns || (!usingLocalProxyDns && dnsGeoLooksChina);
 
-  const primary = await queryPrimaryIpInfo(cf.ip, forceRefresh);
-  const defaultIp = primary.ip || cf.ip;
-  const countryCode = primary.countryCode || cf.loc;
-  const exitConsistent = Boolean(defaultIp && cf.ip ? defaultIp === cf.ip : true);
+  const directIp = regularPrimary?.ip || null;
+  const exitConsistent = Boolean(regularPrimary?.ip && cf.ip ? regularPrimary.ip === cf.ip : true);
 
-  const ipOffsetLabel = formatUtcOffset(primary.offsetSec);
-  const ipTimezone = primary.timezone
+  let effectiveMeta: PrimaryIpInfo;
+  let defaultIp: string | null;
+  let countryCode: string | null;
+
+  if (proxyMode === 'rule') {
+    if (cf.ip) {
+      effectiveMeta =
+        regularPrimary?.ip === cf.ip
+          ? regularPrimary
+          : await queryIpInfoByIp(cf.ip, forceRefresh);
+    } else {
+      effectiveMeta = regularPrimary || createEmptyIpInfo(null);
+    }
+    defaultIp = cf.ip || regularPrimary?.ip || null;
+    countryCode = effectiveMeta.countryCode || cf.loc || regularPrimary?.countryCode || null;
+  } else {
+    if (regularPrimary) {
+      effectiveMeta = regularPrimary;
+    } else if (cf.ip) {
+      effectiveMeta = await queryIpInfoByIp(cf.ip, forceRefresh);
+    } else {
+      effectiveMeta = createEmptyIpInfo(null);
+    }
+    defaultIp = regularPrimary?.ip || cf.ip || null;
+    countryCode = effectiveMeta.countryCode || cf.loc || null;
+  }
+
+  const ipOffsetLabel = formatUtcOffset(effectiveMeta.offsetSec);
+  const ipTimezone = effectiveMeta.timezone
     ? ipOffsetLabel
-      ? `${primary.timezone} (${ipOffsetLabel})`
-      : primary.timezone
+      ? `${effectiveMeta.timezone} (${ipOffsetLabel})`
+      : effectiveMeta.timezone
     : null;
 
-  const timezoneMatch = primary.timezone
-    ? primary.timezone === localTzId ||
-      (primary.offsetSec !== null && primary.offsetSec === localOffsetSec)
+  const timezoneMatch = effectiveMeta.timezone
+    ? effectiveMeta.timezone === localTzId ||
+      (effectiveMeta.offsetSec !== null && effectiveMeta.offsetSec === localOffsetSec)
     : true;
 
   let score = 100;
@@ -536,7 +590,9 @@ export async function runIpInspection(
   if (!defaultIp) {
     return {
       checkedAt,
+      proxyMode,
       defaultIp: null,
+      directIp,
       cloudflareIp: cf.ip,
       cloudflareLoc: cf.loc,
       cloudflareColo: cf.colo,
@@ -584,7 +640,7 @@ export async function runIpInspection(
   }
 
   const blockedSet = new Set(policy.blockedCountries.map((c) => c.toUpperCase()));
-  const isBlockedRegion = Boolean(countryCode && blockedSet.has(countryCode));
+  const isBlockedRegion = Boolean(countryCode && blockedSet.has(countryCode.toUpperCase()));
 
   const ipv6Eval = classifyIpv6Leak(
     hostSec.publicIpv6Addresses,
@@ -601,27 +657,29 @@ export async function runIpInspection(
     score -= 15;
     reasons.push('真实 IPv6 旁路泄露');
   }
-  if (primary.isDatacenter) {
+  if (effectiveMeta.isDatacenter) {
     score -= 22;
     reasons.push('机房 IP');
   }
-  if (primary.isProxy || primary.isVpn) {
+  if (effectiveMeta.isProxy || effectiveMeta.isVpn) {
     score -= 15;
     reasons.push('代理 / VPN 标记');
   }
-  if (primary.isTor) {
+  if (effectiveMeta.isTor) {
     score -= 40;
     reasons.push('Tor 出口');
   }
-  if (primary.isCrawler) {
+  if (effectiveMeta.isCrawler) {
     score -= 15;
     reasons.push('爬虫特征');
   }
-  if (primary.isAbuser) {
+  if (effectiveMeta.isAbuser) {
     score -= 30;
     reasons.push('历史滥用记录');
   }
-  if (!exitConsistent) {
+  const enforceConsistentExit =
+    proxyMode === 'global' || (proxyMode === 'direct' && Boolean(policy.requireConsistentExit));
+  if (enforceConsistentExit && !exitConsistent) {
     score -= 15;
     reasons.push('双出口不一致');
   }
@@ -629,7 +687,7 @@ export async function runIpInspection(
     score -= 10;
     reasons.push('国内公共 DNS');
   }
-  if (proxyAlive === false) {
+  if (proxyMode !== 'direct' && proxyAlive === false) {
     score -= 30;
     reasons.push(`代理端口不可达 (${policy.proxyAddress})`);
   }
@@ -637,44 +695,50 @@ export async function runIpInspection(
   score = Math.max(0, Math.min(100, score));
 
   let verdict: HealthVerdict = 'clean';
-  if (isBlockedRegion || proxyAlive === false || score < 55) {
+  if (isBlockedRegion || (proxyMode !== 'direct' && proxyAlive === false) || score < 55) {
     verdict = 'danger';
-  } else if (score < 80 || !exitConsistent || dnsLeakWarning) {
+  } else if (score < 80 || (enforceConsistentExit && !exitConsistent) || dnsLeakWarning) {
     verdict = 'caution';
   }
 
   if (reasons.length === 0) {
-    reasons.push('出口纯净');
+    reasons.push(
+      proxyMode === 'rule' && !exitConsistent && directIp && cf.ip
+        ? '海外出口纯净（规则分流）'
+        : '出口纯净'
+    );
   }
 
   return {
     checkedAt,
+    proxyMode,
     defaultIp,
+    directIp,
     cloudflareIp: cf.ip,
     cloudflareLoc: cf.loc,
     cloudflareColo: cf.colo,
     cloudflareWarp: cf.warp,
     cloudflareHttp: cf.http,
     cloudflareTls: cf.tls,
-    chinaIp: cnExit.ip || defaultIp,
+    chinaIp: cnExit.ip || directIp || defaultIp,
     chinaLocation: cnExit.location,
     exitConsistent,
     countryCode,
-    countryName: primary.countryName,
-    regionName: primary.regionName,
-    city: primary.city,
-    asn: primary.asn,
-    org: primary.org,
+    countryName: effectiveMeta.countryName,
+    regionName: effectiveMeta.regionName,
+    city: effectiveMeta.city,
+    asn: effectiveMeta.asn,
+    org: effectiveMeta.org,
     ipTimezone,
     localTimezone,
     timezoneMatch,
-    ipType: primary.ipType,
-    isDatacenter: primary.isDatacenter,
-    isProxy: primary.isProxy,
-    isVpn: primary.isVpn,
-    isTor: primary.isTor,
-    isCrawler: primary.isCrawler,
-    isAbuser: primary.isAbuser,
+    ipType: effectiveMeta.ipType,
+    isDatacenter: effectiveMeta.isDatacenter,
+    isProxy: effectiveMeta.isProxy,
+    isVpn: effectiveMeta.isVpn,
+    isTor: effectiveMeta.isTor,
+    isCrawler: effectiveMeta.isCrawler,
+    isAbuser: effectiveMeta.isAbuser,
     isBlockedRegion,
     dnsServers,
     dnsProvider,

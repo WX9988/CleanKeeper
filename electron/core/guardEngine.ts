@@ -52,6 +52,7 @@ export class GuardEngine extends EventEmitter {
   private notifiedLockedPids = new Set<string>();
   private baselineIfaceFingerprint = '';
   private inspectionInFlight = false;
+  private inspectionSeq = 0;
   private heartbeatInFlight = false;
 
   constructor(private getConfig: () => CleanKeeperConfig) {
@@ -169,13 +170,17 @@ export class GuardEngine extends EventEmitter {
   }
 
   async inspectNow(forceRefresh = false): Promise<IpInspectionReport> {
-    if (this.inspectionInFlight && this.lastReport) {
+    if (!forceRefresh && this.inspectionInFlight && this.lastReport) {
       return this.lastReport;
     }
+    const seq = ++this.inspectionSeq;
     this.inspectionInFlight = true;
     try {
       const cfg = this.getConfig();
       const report = await runIpInspection(cfg.policy, forceRefresh);
+      if (seq !== this.inspectionSeq) {
+        return this.lastReport || report;
+      }
       this.lastReport = report;
       this.pushEvent(
         report.verdict === 'clean' ? 'success' : report.verdict === 'caution' ? 'warn' : 'danger',
@@ -191,7 +196,9 @@ export class GuardEngine extends EventEmitter {
       this.emit('state', this.getSnapshot());
       return report;
     } finally {
-      this.inspectionInFlight = false;
+      if (seq === this.inspectionSeq) {
+        this.inspectionInFlight = false;
+      }
     }
   }
 
@@ -566,6 +573,7 @@ export class GuardEngine extends EventEmitter {
   private async runFastCheck() {
     if (this.status !== 'watching') return;
     const cfg = this.getConfig();
+    const proxyMode = cfg.policy.proxyMode || 'rule';
 
     if (cfg.policy.watchInterfaceChanges) {
       const currentFp = computeInterfaceFingerprint();
@@ -575,7 +583,7 @@ export class GuardEngine extends EventEmitter {
       }
     }
 
-    if (cfg.policy.proxyAddress.trim()) {
+    if (proxyMode !== 'direct' && cfg.policy.proxyAddress.trim()) {
       const alive = await checkProxyPortAlive(cfg.policy.proxyAddress, 1200);
       if (alive === false) {
         await this.trip(`本地代理端口 ${cfg.policy.proxyAddress} 已断开`);
@@ -586,9 +594,12 @@ export class GuardEngine extends EventEmitter {
 
   private findPolicyViolation(report: IpInspectionReport): string | null {
     const { policy } = this.getConfig();
+    const proxyMode = policy.proxyMode || 'rule';
 
     if (!report.defaultIp) return '无法获取公网出口 IP';
-    if (report.proxyAlive === false) return `代理端口 ${policy.proxyAddress} 不可达`;
+    if (proxyMode !== 'direct' && report.proxyAlive === false) {
+      return `代理端口 ${policy.proxyAddress} 不可达`;
+    }
     if (policy.lockedIp.trim() && report.defaultIp !== policy.lockedIp.trim()) {
       return `出口 IP 漂移：${policy.lockedIp.trim()} → ${report.defaultIp}`;
     }
@@ -596,7 +607,9 @@ export class GuardEngine extends EventEmitter {
     if (report.countryCode && blocked.has(report.countryCode.toUpperCase())) {
       return `出口位于受限地区 (${report.countryCode})`;
     }
-    if (policy.requireConsistentExit && !report.exitConsistent) {
+    const enforceConsistentExit =
+      proxyMode === 'global' || (proxyMode !== 'rule' && policy.requireConsistentExit);
+    if (enforceConsistentExit && !report.exitConsistent) {
       return `双出口不一致：${report.defaultIp} ≠ ${report.cloudflareIp}`;
     }
     if (report.purityScore < policy.minPurityScore) {

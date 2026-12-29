@@ -37,6 +37,7 @@ import {
   GuardMode,
   GuardStateSnapshot,
   GuardStatus,
+  ProxyMode,
   TripAction,
 } from './types';
 
@@ -232,10 +233,6 @@ function updateTray(snapshot: GuardStateSnapshot) {
       ? ` · 离线锁 ${lockedCount}个(${snapshot.status === 'watching' ? '已放行' : '封禁中'})`
       : '';
 
-  tray.setToolTip(
-    `CleanKeeper · ${statusText}${scoreStr}\n出口：${ipStr}${ccStr} · ${latencyStr}\n熔断方式：${actionText}${lockSuffix}`
-  );
-
   if (process.platform === 'darwin') {
     const macTitle = !isLoggedIn
       ? ' 未登录'
@@ -259,8 +256,19 @@ function updateTray(snapshot: GuardStateSnapshot) {
 
   const currentTripAction: TripAction = cfg.policy.tripAction || 'firewall_block';
   const currentMode: GuardMode = cfg.policy.mode || 'lite';
+  const currentProxyMode: ProxyMode = cfg.policy.proxyMode || 'rule';
+  const proxyModeText =
+    currentProxyMode === 'global'
+      ? '全局模式'
+      : currentProxyMode === 'direct'
+      ? '直连模式'
+      : '规则模式';
   const isCurrentIpLocked = Boolean(
     report?.defaultIp && cfg.policy.lockedIp.trim() === report.defaultIp
+  );
+
+  tray.setToolTip(
+    `CleanKeeper · ${statusText}${scoreStr}\n出口：${ipStr}${ccStr} · ${latencyStr}\n代理模式：${proxyModeText} · 熔断方式：${actionText}${lockSuffix}`
   );
 
   const menu = Menu.buildFromTemplate([
@@ -322,6 +330,50 @@ function updateTray(snapshot: GuardStateSnapshot) {
         ]
       : []),
     { type: 'separator' },
+    {
+      label: '代理模式',
+      submenu: [
+        {
+          label: '规则模式 (推荐 · 分流防误报)',
+          type: 'radio',
+          checked: currentProxyMode === 'rule',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, proxyMode: 'rule', requireConsistentExit: false },
+            });
+            void guardEngine.inspectNow(true);
+          },
+        },
+        {
+          label: '全局模式 (最严 · 双出口一致)',
+          type: 'radio',
+          checked: currentProxyMode === 'global',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, proxyMode: 'global', requireConsistentExit: true },
+            });
+            void guardEngine.inspectNow(true);
+          },
+        },
+        {
+          label: '直连模式 (海外本地 / 软路由)',
+          type: 'radio',
+          checked: currentProxyMode === 'direct',
+          click: () => {
+            const latest = configStore.get();
+            saveAndBroadcastConfig({
+              ...latest,
+              policy: { ...latest.policy, proxyMode: 'direct', requireConsistentExit: false },
+            });
+            void guardEngine.inspectNow(true);
+          },
+        },
+      ],
+    },
     {
       label: '熔断方式',
       submenu: [
@@ -641,6 +693,7 @@ function registerIpc() {
         appVersion,
         guardStatus: snap.status,
         guardMode: cfg.policy.mode,
+        proxyMode: cfg.policy.proxyMode || 'rule',
         tripAction: cfg.policy.tripAction || 'firewall_block',
         verdict: rep?.verdict || 'unknown',
         purityScore: typeof rep?.purityScore === 'number' ? rep.purityScore : null,

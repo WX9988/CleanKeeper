@@ -11,7 +11,14 @@ import {
   Unlock,
   MessageSquarePlus,
 } from 'lucide-react';
-import { AppMetaInfo, CleanKeeperConfig, TripAction, UpdateCheckResult, UserSession } from '../types';
+import {
+  AppMetaInfo,
+  CleanKeeperConfig,
+  ProxyMode,
+  TripAction,
+  UpdateCheckResult,
+  UserSession,
+} from '../types';
 import { AppleSwitch } from '../components/Primitives';
 import { CleanKeeperLogo } from '../components/BrandLogo';
 import { UserAvatar } from '../components/Avatars';
@@ -25,6 +32,30 @@ interface Props {
   onOpenFeedback: () => void;
   onLogout: () => void;
 }
+
+const PROXY_MODES: Array<{ id: ProxyMode; label: string; tip: string; summary: string }> = [
+  {
+    id: 'rule',
+    label: '规则模式 (推荐)',
+    tip: '默认推荐：锚定海外代理出口守护 AI 软件，国内应用与常规分流直连放行、绝不误报或误熔断',
+    summary:
+      '推荐：锚定海外代理出口守护受保护 AI 应用，国内 APP 与常规分流直连放行，彻底避免规则模式误报与误熔断',
+  },
+  {
+    id: 'global',
+    label: '全局模式 (最严)',
+    tip: '最严防封：要求常规出口与海外出口完全一致，检测到任何双出口分流不一致立即降分并触发熔断',
+    summary:
+      '最严防封：要求常规出口与海外出口完全一致，一旦出现双出口分流不一致立即降分提醒并在守护时熔断',
+  },
+  {
+    id: 'direct',
+    label: '直连模式 (海外/软路由)',
+    tip: '适用于海外本地网络或软路由透明代理：跳过本地代理端口检测，仍保留禁区、IP 漂移与纯净度底线防护',
+    summary:
+      '海外本地 / 软路由透明代理：跳过本地代理端口检测，同时严格保留禁区拦截、IP 漂移与出口纯净度防线',
+  },
+];
 
 const TRIP_ACTIONS: Array<{ id: TripAction; label: string; tip: string; summary: string }> = [
   {
@@ -62,6 +93,10 @@ export default function SettingsPage({
   const [lockNotice, setLockNotice] = useState<string | null>(null);
 
   const lockedApps = config.apps.filter((a) => a.region !== 'domestic' && Boolean(a.launchLocked));
+  const currentProxyMode: ProxyMode = config.policy.proxyMode || 'rule';
+  const isConsistentExitEnforced =
+    currentProxyMode === 'global' ||
+    (currentProxyMode !== 'rule' && Boolean(config.policy.requireConsistentExit));
 
   const handleUnlockAllLocks = async () => {
     setUnlockingLocks(true);
@@ -182,6 +217,49 @@ export default function SettingsPage({
           <div className="px-5 py-3.5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                  网络代理模式
+                </span>
+                <InfoTip
+                  text="匹配你当前的代理客户端模式：日常使用规则分流选「规则模式」，全局代理选「全局模式」，海外本地或软路由选「直连模式」"
+                  align="left"
+                />
+              </div>
+              <div className="inline-flex rounded-lg bg-neutral-200/70 p-0.5 dark:bg-[#161618]">
+                {PROXY_MODES.map((item) => (
+                  <HoverTip key={item.id} text={item.tip}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void onUpdateConfig({
+                          ...config,
+                          policy: {
+                            ...config.policy,
+                            proxyMode: item.id,
+                            requireConsistentExit: item.id === 'global',
+                          },
+                        })
+                      }
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                        currentProxyMode === item.id
+                          ? 'bg-white text-neutral-900 shadow-sm dark:bg-[#2C2C2E] dark:text-white'
+                          : 'text-neutral-500 dark:text-neutral-400'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  </HoverTip>
+                ))}
+              </div>
+            </div>
+            <div className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+              {(PROXY_MODES.find((m) => m.id === currentProxyMode) || PROXY_MODES[0]).summary}
+            </div>
+          </div>
+
+          <div className="px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-neutral-900 dark:text-white">熔断方式</span>
                 <InfoTip
                   text="默认推荐「仅断应用网」：只切断受保护软件的网络而不关闭窗口；也可切换为免管理员的「强杀进程树」或「整机断网」"
@@ -265,7 +343,9 @@ export default function SettingsPage({
                   policy: { ...config.policy, proxyAddress: e.target.value },
                 })
               }
-              placeholder="127.0.0.1:7890"
+              placeholder={
+                currentProxyMode === 'direct' ? '直连模式已跳过本地端口检测' : '127.0.0.1:7890'
+              }
               className="w-52 rounded-lg border border-[#E2E2E7] bg-white px-2.5 py-1.5 text-right font-mono text-xs text-neutral-900 focus:border-[#34C759] focus:outline-none dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-white"
             />
           </div>
@@ -502,25 +582,35 @@ export default function SettingsPage({
             />
           </div>
 
-          <div className="flex items-center justify-between px-5 py-3.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-medium text-neutral-900 dark:text-white">
-                要求双出口一致
-              </span>
-              <InfoTip text="要求常规出口 IP 与 Cloudflare 出口 IP 完全一致" align="left" />
+          <div className="px-5 py-3.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                  要求双出口一致
+                </span>
+                <InfoTip
+                  text="要求常规出口 IP 与 Cloudflare 出口 IP 完全一致；开启自动切为「全局模式」，关闭自动切回「规则模式」"
+                  align="left"
+                />
+              </div>
+              <AppleSwitch
+                checked={isConsistentExitEnforced}
+                onChange={() => {
+                  const nextEnabled = !isConsistentExitEnforced;
+                  void onUpdateConfig({
+                    ...config,
+                    policy: {
+                      ...config.policy,
+                      proxyMode: nextEnabled ? 'global' : 'rule',
+                      requireConsistentExit: nextEnabled,
+                    },
+                  });
+                }}
+              />
             </div>
-            <AppleSwitch
-              checked={config.policy.requireConsistentExit}
-              onChange={() =>
-                void onUpdateConfig({
-                  ...config,
-                  policy: {
-                    ...config.policy,
-                    requireConsistentExit: !config.policy.requireConsistentExit,
-                  },
-                })
-              }
-            />
+            <div className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              与「网络代理模式」双向联动：开启自动切换为全局模式，关闭自动切回规则模式
+            </div>
           </div>
 
           <div className="flex items-center justify-between px-5 py-3.5">
