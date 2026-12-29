@@ -43,11 +43,14 @@ interface Props {
   config: CleanKeeperConfig;
   state: GuardStateSnapshot;
   checking: boolean;
+  unlocking: boolean;
   hideIp: boolean;
   discoveredApps: DiscoveredApp[];
   scanningApps: boolean;
   onInspect: () => void;
   onLockCurrentIp: () => void;
+  onUpdateLockedIpAndUnlock: () => void;
+  onClearLockedIpAndUnlock: () => void;
   onScanApps: () => Promise<void>;
   onUpdateConfig: (next: CleanKeeperConfig) => Promise<void>;
   onOpenSettings: () => void;
@@ -70,6 +73,7 @@ interface DefenseCardItem {
   facts: Array<{ label: string; value: string }>;
   steps?: string[];
   actionButton?: { label: string; onClick: () => void };
+  secondaryActionButton?: { label: string; onClick: () => void };
 }
 
 const PROXY_MODE_OPTIONS: Array<{ id: ProxyMode; label: string; tip: string }> = [
@@ -112,6 +116,18 @@ function formatUptime(startedAt: string | null, nowMs: number): string {
   return `${h}:${m}:${s}`;
 }
 
+function formatCheckFreshness(checkedAt: string | undefined, nowMs: number): string | null {
+  if (!checkedAt) return null;
+  const ts = new Date(checkedAt).getTime();
+  if (!Number.isFinite(ts)) return null;
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 5) return '刚刚检测';
+  if (diffSec < 60) return `${diffSec}秒前检测`;
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}分钟前检测`;
+  return `${Math.floor(mins / 60)}小时前检测`;
+}
+
 function CatalogAppIcon({ item }: { item: DiscoveredApp }) {
   const [icon, setIcon] = useState<string | undefined>(item.iconDataUrl);
 
@@ -134,11 +150,14 @@ export default function OverviewPage({
   config,
   state,
   checking,
+  unlocking,
   hideIp,
   discoveredApps,
   scanningApps,
   onInspect,
   onLockCurrentIp,
+  onUpdateLockedIpAndUnlock,
+  onClearLockedIpAndUnlock,
   onScanApps,
   onUpdateConfig,
   onOpenSettings,
@@ -188,10 +207,9 @@ export default function OverviewPage({
   }, []);
 
   useEffect(() => {
-    if (!isWatching) return;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [isWatching]);
+  }, []);
 
   const openAddModal = async () => {
     const initialMode: 'auto' | 'domestic' | 'overseas' =
@@ -601,6 +619,7 @@ export default function OverviewPage({
   const localTzUtc =
     report?.localTimezone.match(/\((UTC[^)]+)\)/)?.[1] || localTzShort;
   const proxyEnvCount = report?.proxyEnvVars?.length ?? 0;
+  const freshnessText = formatCheckFreshness(report?.checkedAt, nowMs);
 
   const defenseCards: DefenseCardItem[] = [
     {
@@ -657,31 +676,71 @@ export default function OverviewPage({
       tip: '绑定当前出口 IP 为基准，防止节点静默切换触发风控',
       icon: <Lock className="h-3.5 w-3.5" />,
       iconBg: 'bg-[#EEF4FF] text-[#4285F4] dark:bg-[#1c283d]',
-      tone: ipDrifted ? 'red' : lockedIp ? 'green' : 'blue',
-      badge: ipDrifted ? '已漂移' : lockedIp ? '已锁定' : '待锁定',
-      value: ipDrifted ? '出口漂移' : lockedIp ? maskIp(lockedIp, hideIp) : '未设置锁定',
-      sub:
-        proxyMode === 'rule'
-          ? isRuleSplit
-            ? '规则分流 · 海外出口锚定'
-            : '海外出口锚定 · 防节点漂移'
+      tone: ipDrifted
+        ? 'red'
+        : lockedIp
+        ? 'green'
+        : proxyMode === 'global'
+        ? 'blue'
+        : 'green',
+      badge: ipDrifted
+        ? '已漂移'
+        : lockedIp
+        ? '已锁定'
+        : proxyMode === 'global'
+        ? '待锁定'
+        : '已放开',
+      value: ipDrifted
+        ? `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前`
+        : lockedIp
+        ? maskIp(lockedIp, hideIp)
+        : proxyMode === 'global'
+        ? '未设置锁定'
+        : '自由切换节点',
+      sub: ipDrifted
+        ? `当前 ${maskIp(report?.defaultIp, hideIp)} · 点击更新或处理`
+        : !lockedIp
+        ? proxyMode === 'global'
+          ? '全局模式建议锁定纯净 IP'
           : proxyMode === 'direct'
-          ? config.policy.requireConsistentExit && report?.exitConsistent === false
-            ? '双出口分流不同'
-            : '直连出口锚定'
-          : report?.exitConsistent === false
+          ? '直连模式可放开 · 可按需锁定'
+          : '规则模式可放开 · 可按需锁定'
+        : proxyMode === 'rule'
+        ? isRuleSplit
+          ? '规则分流 · 海外出口锚定'
+          : '海外出口锚定 · 防节点漂移'
+        : proxyMode === 'direct'
+        ? config.policy.requireConsistentExit && report?.exitConsistent === false
           ? '双出口分流不同'
-          : '双出口核验一致',
-      adviceLevel: ipDrifted ? 'action' : lockedIp ? 'ok' : 'optional',
+          : '直连出口锚定'
+        : report?.exitConsistent === false
+        ? '双出口分流不同'
+        : '双出口核验一致',
+      adviceLevel: ipDrifted
+        ? 'action'
+        : lockedIp
+        ? 'ok'
+        : proxyMode === 'global'
+        ? 'optional'
+        : 'ok',
       adviceTitle: ipDrifted
-        ? '建议立即调整：当前出口 IP 与锁定基准不一致'
+        ? `出口已变化：旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report?.defaultIp, hideIp)}`
         : lockedIp
         ? '无需调整：出口 IP 稳定，未发生漂移'
-        : '可选优化：建议锁定当前干净 IP 防止机场自动切节点',
-      explanation:
-        proxyMode === 'rule'
-          ? '规则模式下，CleanKeeper 锚定海外代理出口作为守护与锁定基准；常规/国内分流出口直连放行，不会触发 IP 漂移或双出口不一致告警。'
-          : '频繁变动出口 IP（尤其机场自动测速切线路）极易触发账号风控。锁定固定节点 IP 后，一旦发生静默跳转，系统会自动触发保护。',
+        : proxyMode === 'global'
+        ? '可选优化：全局模式建议锁定当前纯净海外出口以防静默切节点'
+        : '无需调整：已放开 IP 锁定，支持自由切换节点',
+      explanation: ipDrifted
+        ? proxyMode === 'global'
+          ? '检测到当前实际出口与历史锁定的 IP 不一致。全局模式下暂不建议放开 IP 锁定，如已主动切换至新节点，请点击下方「更新锁定为当前 IP」；若当前处于熔断状态将同步自动安全解除。'
+          : '检测到当前实际出口与历史锁定的 IP 不一致。如已主动更换节点，可点击「更新锁定为当前 IP」；若希望自由切节点，也可点击「放开 IP 锁定（规则模式允许）」，系统会自动同步解除熔断。'
+        : !lockedIp
+        ? proxyMode === 'global'
+          ? '全局模式建议锁定当前纯净海外出口，防止机场自动测速切线路或静默跳转触发账号风控。'
+          : '规则模式下默认允许放开 IP 锁定，仅守护禁区隔离与纯净度；若想防止机场自动跳节点，可随时点「一键锁定当前 IP」。'
+        : proxyMode === 'rule'
+        ? '规则模式下，CleanKeeper 锚定海外代理出口作为守护与锁定基准；常规/国内分流出口直连放行，不会触发 IP 漂移或双出口不一致告警。'
+        : '频繁变动出口 IP（尤其机场自动测速切线路）极易触发账号风控。锁定固定节点 IP 后，一旦发生静默跳转，系统会自动触发保护。',
       facts:
         proxyMode === 'rule'
           ? [
@@ -695,11 +754,21 @@ export default function OverviewPage({
                     ? `${maskIp(report.directIp, hideIp)}（与海外一致）`
                     : '检测中',
               },
-              { label: '当前锁定基准', value: lockedIp ? maskIp(lockedIp, hideIp) : '未锁定' },
+              {
+                label: '当前锁定基准',
+                value: lockedIp ? maskIp(lockedIp, hideIp) : '未锁定（已放开）',
+              },
             ]
           : [
               { label: '当前实际出口', value: maskIp(report?.defaultIp, hideIp) },
-              { label: '当前锁定基准', value: lockedIp ? maskIp(lockedIp, hideIp) : '未锁定' },
+              {
+                label: '当前锁定基准',
+                value: lockedIp
+                  ? maskIp(lockedIp, hideIp)
+                  : proxyMode === 'global'
+                  ? '未锁定'
+                  : '未锁定（已放开）',
+              },
               {
                 label: 'Cloudflare 出口',
                 value:
@@ -709,13 +778,20 @@ export default function OverviewPage({
               },
             ],
       steps: ipDrifted
-        ? [
-            '检查代理客户端是否开启了「自动选择 / 故障转移」导致节点跳变。',
-            '如果你是主动更换了新节点，点击下方按钮更新锁定为当前 IP 即可。',
-          ]
+        ? proxyMode === 'global'
+          ? [
+              '检查代理客户端是否开启了「自动选择 / 故障转移」导致节点跳变。',
+              '全局模式下暂不建议放开 IP 锁定，如已主动切换至新节点，请点击下方「更新锁定为当前 IP」。',
+            ]
+          : [
+              '如果你是主动更换了新节点，点击下方「更新锁定为当前 IP」即可更新锁并自动安全解除熔断。',
+              '如果平时需要频繁切节点，可点击「放开 IP 锁定（规则模式允许）」放开锁定并自动解除熔断。',
+            ]
         : lockedIp
         ? ['若你准备手动切换代理节点，可先点击下方按钮解除 IP 锁定，换好后再重新锁定。']
-        : ['确认当前节点稳定干净后，点击下方按钮一键锁定为基准 IP。'],
+        : proxyMode === 'global'
+        ? ['确认当前节点稳定干净后，点击下方按钮一键锁定为基准 IP。']
+        : ['当前允许自由切换节点；如需锁定固定节点防自动跳转，可随时点击下方按钮一键锁定。'],
       actionButton:
         report?.defaultIp
           ? lockedIp === report.defaultIp
@@ -726,13 +802,34 @@ export default function OverviewPage({
                   setSelectedDefenseKey(null);
                 },
               }
+            : ipDrifted
+            ? {
+                label: '更新锁定为当前 IP',
+                onClick: () => {
+                  onUpdateLockedIpAndUnlock();
+                  setSelectedDefenseKey(null);
+                },
+              }
             : {
-                label: ipDrifted ? '更新锁定为当前 IP' : '一键锁定当前 IP',
+                label: '一键锁定当前 IP',
                 onClick: () => {
                   onLockCurrentIp();
                   setSelectedDefenseKey(null);
                 },
               }
+          : undefined,
+      secondaryActionButton:
+        ipDrifted && proxyMode !== 'global'
+          ? {
+              label:
+                proxyMode === 'direct'
+                  ? '放开 IP 锁定（直连模式允许）'
+                  : '放开 IP 锁定（规则模式允许）',
+              onClick: () => {
+                onClearLockedIpAndUnlock();
+                setSelectedDefenseKey(null);
+              },
+            }
           : undefined,
     },
     {
@@ -1077,6 +1174,15 @@ export default function OverviewPage({
                     </span>
                   </HoverTip>
                 )}
+
+                {freshnessText && (
+                  <HoverTip text="前台可见时自动实时活检，切换代理节点后 2.5 秒内自动感知并刷新">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-neutral-100 px-2 py-0.5 text-[11px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                      <Clock className="h-3 w-3 opacity-70" />
+                      <span>{freshnessText}</span>
+                    </span>
+                  </HoverTip>
+                )}
               </div>
             </div>
           </div>
@@ -1105,8 +1211,40 @@ export default function OverviewPage({
               ))}
             </div>
 
-            <div className="flex items-center gap-2.5">
-              {report?.defaultIp && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {report?.defaultIp && ipDrifted ? (
+                <>
+                  <HoverTip
+                    text={
+                      proxyMode === 'global'
+                        ? `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report.defaultIp, hideIp)}，主动换节点请点击更新锁为当前节点`
+                        : `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report.defaultIp, hideIp)}，点击更新锁为当前节点`
+                    }
+                  >
+                    <button
+                      disabled={unlocking}
+                      onClick={onUpdateLockedIpAndUnlock}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#FF9500]/45 bg-[#FF9500]/10 px-3.5 py-2 text-[13px] font-medium text-[#b86200] transition-colors hover:bg-[#FF9500]/18 disabled:opacity-60 dark:border-[#FF9F0A]/45 dark:bg-[#FF9F0A]/15 dark:text-[#FFB340] dark:hover:bg-[#FF9F0A]/25"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      更新锁定
+                    </button>
+                  </HoverTip>
+
+                  {proxyMode !== 'global' && (
+                    <HoverTip text="清空旧的 IP 锁定允许自由切换节点；若当前因漂移熔断将自动安全解除">
+                      <button
+                        disabled={unlocking}
+                        onClick={onClearLockedIpAndUnlock}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3.5 py-2 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-200 dark:hover:bg-[#3A3A3C]"
+                      >
+                        <Unlock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+                        放开不锁
+                      </button>
+                    </HoverTip>
+                  )}
+                </>
+              ) : report?.defaultIp ? (
                 <HoverTip
                   text={
                     lockedIp === report.defaultIp
@@ -1130,7 +1268,7 @@ export default function OverviewPage({
                     {lockedIp === report.defaultIp ? '已锁定' : '锁定 IP'}
                   </button>
                 </HoverTip>
-              )}
+              ) : null}
 
               <HoverTip text="立即重新体检全部 8 项隔离防线与出口环境" align="right">
                 <button
@@ -1816,7 +1954,17 @@ export default function OverviewPage({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#ECECF0] bg-[#FAFBFD] px-5 py-3 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECECF0] bg-[#FAFBFD] px-5 py-3 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+              {selectedDefense.secondaryActionButton && (
+                <button
+                  type="button"
+                  onClick={selectedDefense.secondaryActionButton.onClick}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#34C759]/45 bg-white px-3.5 py-1.5 text-xs font-medium text-[#1f8b3c] hover:bg-[#34C759]/10 dark:bg-[#2C2C2E] dark:text-[#30D158]"
+                >
+                  <Unlock className="h-3.5 w-3.5" />
+                  <span>{selectedDefense.secondaryActionButton.label}</span>
+                </button>
+              )}
               {selectedDefense.actionButton && (
                 <button
                   type="button"

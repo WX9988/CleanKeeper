@@ -49,11 +49,16 @@ export class GuardEngine extends EventEmitter {
   private procTimer: NodeJS.Timeout | null = null;
   private idleLockTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private liveInspectTimer: NodeJS.Timeout | null = null;
   private notifiedLockedPids = new Set<string>();
   private baselineIfaceFingerprint = '';
   private inspectionInFlight = false;
   private inspectionSeq = 0;
   private heartbeatInFlight = false;
+  private windowVisible = false;
+  private lastHeartbeatCfIp: string | null = null;
+  private lastHeartbeatTriggerIp: string | null = null;
+  private lastHeartbeatTriggerAt = 0;
 
   constructor(private getConfig: () => CleanKeeperConfig) {
     super();
@@ -106,6 +111,52 @@ export class GuardEngine extends EventEmitter {
     }
   }
 
+  setWindowVisible(visible: boolean) {
+    const prev = this.windowVisible;
+    this.windowVisible = visible;
+    if (visible) {
+      this.startLiveInspectTimer();
+      if (!prev && this.lastReport && this.status !== 'watching' && !this.inspectionInFlight) {
+        const lastCheckedMs = new Date(this.lastReport.checkedAt).getTime();
+        if (!Number.isFinite(lastCheckedMs) || Date.now() - lastCheckedMs >= 10_000) {
+          void this.inspectNow(false, { silent: true });
+        }
+      }
+    } else {
+      this.stopLiveInspectTimer();
+    }
+  }
+
+  dispose() {
+    this.stopTimers();
+    this.stopLiveInspectTimer();
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.idleLockTimer) {
+      clearInterval(this.idleLockTimer);
+      this.idleLockTimer = null;
+    }
+  }
+
+  private startLiveInspectTimer() {
+    if (this.liveInspectTimer) return;
+    this.liveInspectTimer = setInterval(() => {
+      if (!this.windowVisible || this.status === 'watching' || this.inspectionInFlight) {
+        return;
+      }
+      void this.inspectNow(false, { silent: true });
+    }, 10_000);
+  }
+
+  private stopLiveInspectTimer() {
+    if (this.liveInspectTimer) {
+      clearInterval(this.liveInspectTimer);
+      this.liveInspectTimer = null;
+    }
+  }
+
   private startLatencyHeartbeat() {
     if (this.heartbeatTimer) return;
     void this.sampleLatencyOnce();
@@ -121,13 +172,24 @@ export class GuardEngine extends EventEmitter {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 2200);
     let ms: number | null = null;
+    let newCfIp: string | null = null;
     try {
-      await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
-        method: 'HEAD',
+      const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
+        method: 'GET',
         signal: controller.signal,
         headers: { 'User-Agent': 'CleanKeeper/1.1.0' },
       });
       ms = Date.now() - start;
+      if (res.ok) {
+        const text = await res.text();
+        for (const line of text.split('\n')) {
+          if (line.startsWith('ip=')) {
+            const parsed = line.slice(3).trim();
+            if (parsed) newCfIp = parsed;
+            break;
+          }
+        }
+      }
     } catch {
       ms = null;
     } finally {
@@ -141,6 +203,27 @@ export class GuardEngine extends EventEmitter {
     };
     this.latencyHistory = [...this.latencyHistory.slice(-29), sample];
     this.emit('state', this.getSnapshot());
+
+    if (newCfIp) {
+      const prevHeartbeatIp = this.lastHeartbeatCfIp;
+      const reportCfIp = this.lastReport?.cloudflareIp || null;
+      const heartbeatChanged = Boolean(prevHeartbeatIp && newCfIp !== prevHeartbeatIp);
+      const differsFromReport = Boolean(reportCfIp && newCfIp !== reportCfIp);
+      this.lastHeartbeatCfIp = newCfIp;
+
+      if (heartbeatChanged || differsFromReport) {
+        const now = Date.now();
+        const samePending = this.inspectionInFlight && this.lastHeartbeatTriggerIp === newCfIp;
+        const cooledDown =
+          this.lastHeartbeatTriggerIp === newCfIp &&
+          now - this.lastHeartbeatTriggerAt < (heartbeatChanged ? 2000 : 10_000);
+        if (!samePending && !cooledDown) {
+          this.lastHeartbeatTriggerIp = newCfIp;
+          this.lastHeartbeatTriggerAt = now;
+          void this.inspectNow(true, { silent: this.status !== 'watching' });
+        }
+      }
+    }
   }
 
   private pushEvent(level: GuardEvent['level'], message: string) {
@@ -169,7 +252,10 @@ export class GuardEngine extends EventEmitter {
     };
   }
 
-  async inspectNow(forceRefresh = false): Promise<IpInspectionReport> {
+  async inspectNow(
+    forceRefresh = false,
+    opts?: { silent?: boolean }
+  ): Promise<IpInspectionReport> {
     if (!forceRefresh && this.inspectionInFlight && this.lastReport) {
       return this.lastReport;
     }
@@ -177,17 +263,38 @@ export class GuardEngine extends EventEmitter {
     this.inspectionInFlight = true;
     try {
       const cfg = this.getConfig();
+      const prevReport = this.lastReport;
       const report = await runIpInspection(cfg.policy, forceRefresh);
       if (seq !== this.inspectionSeq) {
         return this.lastReport || report;
       }
       this.lastReport = report;
-      this.pushEvent(
-        report.verdict === 'clean' ? 'success' : report.verdict === 'caution' ? 'warn' : 'danger',
-        report.defaultIp
-          ? `体检完成：${report.defaultIp} (${report.countryCode || '??'}) · 评分 ${report.purityScore}`
-          : '体检异常：无法获取公网出口 IP'
-      );
+      if (report.cloudflareIp) {
+        this.lastHeartbeatCfIp = report.cloudflareIp;
+        if (this.lastHeartbeatTriggerIp === report.cloudflareIp) {
+          this.lastHeartbeatTriggerIp = null;
+        }
+      }
+
+      const unchanged =
+        Boolean(prevReport) &&
+        prevReport!.defaultIp === report.defaultIp &&
+        prevReport!.countryCode === report.countryCode &&
+        prevReport!.verdict === report.verdict &&
+        prevReport!.purityScore === report.purityScore;
+
+      if (!opts?.silent || !unchanged) {
+        this.pushEvent(
+          report.verdict === 'clean'
+            ? 'success'
+            : report.verdict === 'caution'
+            ? 'warn'
+            : 'danger',
+          report.defaultIp
+            ? `体检完成：${report.defaultIp} (${report.countryCode || '??'}) · 评分 ${report.purityScore}`
+            : '体检异常：无法获取公网出口 IP'
+        );
+      }
 
       if (this.status === 'watching') {
         await this.evaluateReport(report);

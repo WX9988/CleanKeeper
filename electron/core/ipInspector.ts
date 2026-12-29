@@ -181,7 +181,7 @@ export function checkProxyPortAlive(proxyAddress: string, timeoutMs = 1500): Pro
   });
 }
 
-interface PrimaryIpInfo {
+export interface PrimaryIpInfo {
   ip: string | null;
   countryCode: string | null;
   countryName: string | null;
@@ -200,7 +200,79 @@ interface PrimaryIpInfo {
   isAbuser: boolean;
 }
 
-const ipInfoCache = new Map<string, { data: PrimaryIpInfo; expiresAt: number }>();
+interface CachedIpSources {
+  fromIpApi: PrimaryIpInfo | null;
+  fromIpWhoIs: PrimaryIpInfo | null;
+  expiresAt: number;
+}
+
+const ipInfoCache = new Map<string, CachedIpSources>();
+
+function doesTimezoneMatchLocal(
+  meta: PrimaryIpInfo | null,
+  localTzId: string,
+  localOffsetSec: number
+): boolean {
+  if (!meta) return false;
+  return (
+    (Boolean(meta.timezone) && meta.timezone === localTzId) ||
+    (meta.offsetSec !== null && meta.offsetSec === localOffsetSec)
+  );
+}
+
+export function mergeIpSources(
+  fromIpApi: PrimaryIpInfo | null,
+  fromIpWhoIs: PrimaryIpInfo | null,
+  localTzId: string,
+  localOffsetSec: number
+): PrimaryIpInfo | null {
+  if (!fromIpApi && !fromIpWhoIs) return null;
+  if (!fromIpApi) return fromIpWhoIs;
+  if (!fromIpWhoIs) return fromIpApi;
+
+  if (fromIpApi.ip && fromIpWhoIs.ip && fromIpApi.ip !== fromIpWhoIs.ip) {
+    return fromIpApi;
+  }
+
+  const apiMatchesLocal = doesTimezoneMatchLocal(fromIpApi, localTzId, localOffsetSec);
+  const whoisMatchesLocal = doesTimezoneMatchLocal(fromIpWhoIs, localTzId, localOffsetSec);
+  const preferWhoisGeo = whoisMatchesLocal && !apiMatchesLocal;
+
+  const isDatacenter = Boolean(fromIpApi.isDatacenter || fromIpWhoIs.isDatacenter);
+  const ipType: PrimaryIpInfo['ipType'] = isDatacenter
+    ? 'datacenter'
+    : fromIpApi.ipType !== 'unknown'
+    ? fromIpApi.ipType
+    : fromIpWhoIs.ipType;
+
+  return {
+    ...fromIpApi,
+    ip: fromIpApi.ip || fromIpWhoIs.ip,
+    countryCode: fromIpApi.countryCode || fromIpWhoIs.countryCode || null,
+    countryName: fromIpApi.countryName || fromIpWhoIs.countryName || null,
+    regionName: preferWhoisGeo
+      ? fromIpWhoIs.regionName || fromIpApi.regionName || null
+      : fromIpApi.regionName || fromIpWhoIs.regionName || null,
+    city: preferWhoisGeo
+      ? fromIpWhoIs.city || fromIpApi.city || null
+      : fromIpApi.city || fromIpWhoIs.city || null,
+    asn: fromIpApi.asn || fromIpWhoIs.asn || null,
+    org: fromIpApi.org || fromIpWhoIs.org || null,
+    timezone: preferWhoisGeo
+      ? fromIpWhoIs.timezone || fromIpApi.timezone || null
+      : fromIpApi.timezone || fromIpWhoIs.timezone || null,
+    offsetSec: preferWhoisGeo
+      ? fromIpWhoIs.offsetSec ?? fromIpApi.offsetSec ?? null
+      : fromIpApi.offsetSec ?? fromIpWhoIs.offsetSec ?? null,
+    ipType,
+    isDatacenter,
+    isProxy: Boolean(fromIpApi.isProxy || fromIpWhoIs.isProxy),
+    isVpn: Boolean(fromIpApi.isVpn || fromIpWhoIs.isVpn),
+    isTor: Boolean(fromIpApi.isTor || fromIpWhoIs.isTor),
+    isCrawler: Boolean(fromIpApi.isCrawler || fromIpWhoIs.isCrawler),
+    isAbuser: Boolean(fromIpApi.isAbuser || fromIpWhoIs.isAbuser),
+  };
+}
 
 function createEmptyIpInfo(ip: string | null): PrimaryIpInfo {
   return {
@@ -310,51 +382,58 @@ async function queryChinaSplitExit(): Promise<{ ip: string | null; location: str
   return { ip: null, location: null };
 }
 
-async function queryRegularPrimaryIpInfo(): Promise<PrimaryIpInfo | null> {
+async function queryRegularPrimaryIpInfo(
+  localTzId: string,
+  localOffsetSec: number
+): Promise<PrimaryIpInfo | null> {
   const [fromIpApiCom, fromIpWhoIs] = await Promise.all([queryIpApiCom(), queryIpWhoIs()]);
-  const base = fromIpApiCom || fromIpWhoIs;
-  if (!base) return null;
+  const merged = mergeIpSources(fromIpApiCom, fromIpWhoIs, localTzId, localOffsetSec);
+  if (!merged) return null;
 
-  const sameIpWhoIs =
-    fromIpApiCom && fromIpWhoIs && fromIpApiCom.ip === fromIpWhoIs.ip ? fromIpWhoIs : null;
-
-  const merged: PrimaryIpInfo = {
-    ...base,
-    countryName: base.countryName || sameIpWhoIs?.countryName || null,
-    regionName: base.regionName || sameIpWhoIs?.regionName || null,
-    city: base.city || sameIpWhoIs?.city || null,
-    asn: base.asn || sameIpWhoIs?.asn || null,
-    org: base.org || sameIpWhoIs?.org || null,
-    timezone: base.timezone || sameIpWhoIs?.timezone || null,
-    offsetSec: base.offsetSec ?? sameIpWhoIs?.offsetSec ?? null,
-    isDatacenter: base.isDatacenter || Boolean(sameIpWhoIs?.isDatacenter),
-  };
-
-  if (merged.ip) {
-    ipInfoCache.set(merged.ip, { data: merged, expiresAt: Date.now() + 5 * 60 * 1000 });
+  if (fromIpApiCom?.ip && fromIpWhoIs?.ip && fromIpApiCom.ip === fromIpWhoIs.ip) {
+    ipInfoCache.set(fromIpApiCom.ip, {
+      fromIpApi: fromIpApiCom,
+      fromIpWhoIs,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
   }
   return merged;
 }
 
-async function queryIpInfoByIp(ip: string, forceRefresh = false): Promise<PrimaryIpInfo> {
+async function queryIpInfoByIp(
+  ip: string,
+  localTzId: string,
+  localOffsetSec: number,
+  forceRefresh = false
+): Promise<PrimaryIpInfo> {
   const normalizedIp = ip.trim();
   if (!normalizedIp) return createEmptyIpInfo(null);
 
   if (!forceRefresh) {
     const cached = ipInfoCache.get(normalizedIp);
     if (cached && cached.expiresAt > Date.now()) {
-      return cached.data;
+      return (
+        mergeIpSources(cached.fromIpApi, cached.fromIpWhoIs, localTzId, localOffsetSec) ||
+        createEmptyIpInfo(normalizedIp)
+      );
     }
   }
 
-  const fromIpApiCom = await queryIpApiCom(normalizedIp);
-  const resolved = fromIpApiCom || (await queryIpWhoIs(normalizedIp));
-  if (!resolved) {
+  const [fromIpApiCom, fromIpWhoIs] = await Promise.all([
+    queryIpApiCom(normalizedIp),
+    queryIpWhoIs(normalizedIp),
+  ]);
+  const merged = mergeIpSources(fromIpApiCom, fromIpWhoIs, localTzId, localOffsetSec);
+  if (!merged) {
     return createEmptyIpInfo(normalizedIp);
   }
 
-  ipInfoCache.set(normalizedIp, { data: resolved, expiresAt: Date.now() + 5 * 60 * 1000 });
-  return resolved;
+  ipInfoCache.set(normalizedIp, {
+    fromIpApi: fromIpApiCom,
+    fromIpWhoIs,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  });
+  return merged;
 }
 
 interface CloudflareTraceInfo {
@@ -527,7 +606,7 @@ export async function runIpInspection(
 
   const [cf, regularPrimary, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
     queryCloudflareTrace(),
-    queryRegularPrimaryIpInfo(),
+    queryRegularPrimaryIpInfo(localTzId, localOffsetSec),
     queryChinaSplitExit(),
     queryDnsExit(),
     proxyMode === 'direct' ? Promise.resolve(null) : checkProxyPortAlive(policy.proxyAddress),
@@ -552,9 +631,9 @@ export async function runIpInspection(
   if (proxyMode === 'rule') {
     if (cf.ip) {
       effectiveMeta =
-        regularPrimary?.ip === cf.ip
+        regularPrimary?.ip === cf.ip && ipInfoCache.has(cf.ip)
           ? regularPrimary
-          : await queryIpInfoByIp(cf.ip, forceRefresh);
+          : await queryIpInfoByIp(cf.ip, localTzId, localOffsetSec, forceRefresh);
     } else {
       effectiveMeta = regularPrimary || createEmptyIpInfo(null);
     }
@@ -564,7 +643,7 @@ export async function runIpInspection(
     if (regularPrimary) {
       effectiveMeta = regularPrimary;
     } else if (cf.ip) {
-      effectiveMeta = await queryIpInfoByIp(cf.ip, forceRefresh);
+      effectiveMeta = await queryIpInfoByIp(cf.ip, localTzId, localOffsetSec, forceRefresh);
     } else {
       effectiveMeta = createEmptyIpInfo(null);
     }

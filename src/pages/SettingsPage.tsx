@@ -350,24 +350,29 @@ export default function SettingsPage({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-5 py-3.5">
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-medium text-neutral-900 dark:text-white">
-                锁定出口 IP
-              </span>
-              <InfoTip text="填写后仅允许该出口 IP，一旦节点漂移立刻触发熔断" align="left" />
+          <div className="px-5 py-3.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                  锁定出口 IP
+                </span>
+                <InfoTip text="填写后仅允许该出口 IP，一旦节点漂移立刻触发熔断" align="left" />
+              </div>
+              <input
+                value={config.policy.lockedIp}
+                onChange={(e) =>
+                  void onUpdateConfig({
+                    ...config,
+                    policy: { ...config.policy, lockedIp: e.target.value },
+                  })
+                }
+                placeholder="不限"
+                className="w-52 rounded-lg border border-[#E2E2E7] bg-white px-2.5 py-1.5 text-right font-mono text-xs text-neutral-900 focus:border-[#34C759] focus:outline-none dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-white"
+              />
             </div>
-            <input
-              value={config.policy.lockedIp}
-              onChange={(e) =>
-                void onUpdateConfig({
-                  ...config,
-                  policy: { ...config.policy, lockedIp: e.target.value },
-                })
-              }
-              placeholder="不限"
-              className="w-52 rounded-lg border border-[#E2E2E7] bg-white px-2.5 py-1.5 text-right font-mono text-xs text-neutral-900 focus:border-[#34C759] focus:outline-none dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-white"
-            />
+            <div className="mt-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+              规则模式下可留空放开不锁，全局模式建议锁定当前纯净海外 IP
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-4 px-5 py-3.5">

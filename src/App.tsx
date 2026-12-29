@@ -246,6 +246,28 @@ export default function App() {
     });
   };
 
+  const handleUpdateLockedIpAndUnlock = async () => {
+    const currentIp = state.lastReport?.defaultIp?.trim() || '';
+    if (!currentIp) return;
+    await updateConfig({
+      ...config,
+      policy: { ...config.policy, lockedIp: currentIp },
+    });
+    if (state.status === 'tripped') {
+      await handleResetTrip(false);
+    }
+  };
+
+  const handleClearLockedIpAndUnlock = async () => {
+    await updateConfig({
+      ...config,
+      policy: { ...config.policy, lockedIp: '' },
+    });
+    if (state.status === 'tripped') {
+      await handleResetTrip(false);
+    }
+  };
+
   const requestLogout = () => {
     setShowProfileModal(false);
     void window.cleanKeeper.refreshProcesses();
@@ -293,6 +315,12 @@ export default function App() {
 
   const isWatching = state.status === 'watching';
   const isTripped = state.status === 'tripped';
+  const proxyMode = config.policy.proxyMode || 'rule';
+  const lockedIpTrimmed = config.policy.lockedIp.trim();
+  const currentExitIp = state.lastReport?.defaultIp?.trim() || '';
+  const isIpDriftBlocked = Boolean(
+    lockedIpTrimmed && currentExitIp && lockedIpTrimmed !== currentExitIp
+  );
   const runningProtectedAppNames = Array.from(
     new Set(
       state.activeProcesses
@@ -498,12 +526,32 @@ export default function App() {
         </header>
 
         {isTripped && state.lastTripReason && (
-          <div className="flex items-center justify-between border-b border-[#FF3B30]/25 bg-[#FF3B30]/10 px-7 py-2.5 text-xs font-medium text-[#d72b22] dark:text-[#FF6961]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF3B30]/25 bg-[#FF3B30]/10 px-7 py-2.5 text-xs font-medium text-[#d72b22] dark:text-[#FF6961]">
             <div className="flex items-center gap-2">
               <AlertTriangle className="h-4 w-4 shrink-0" />
               <span>{state.lastTripReason}</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {isIpDriftBlocked && (
+                <>
+                  <button
+                    disabled={unlocking}
+                    onClick={() => void handleUpdateLockedIpAndUnlock()}
+                    className="rounded-lg bg-[#34C759] px-3 py-1 text-xs font-medium text-white hover:bg-[#2fb851] disabled:opacity-60"
+                  >
+                    {unlocking ? '核验中...' : '更新为当前 IP 并解除'}
+                  </button>
+                  {proxyMode !== 'global' && (
+                    <button
+                      disabled={unlocking}
+                      onClick={() => void handleClearLockedIpAndUnlock()}
+                      className="rounded-lg border border-[#34C759]/45 bg-white/90 px-2.5 py-1 text-xs font-medium text-[#1f8b3c] hover:bg-white disabled:opacity-60 dark:bg-[#242426] dark:text-[#30D158]"
+                    >
+                      放开 IP 锁定并解除
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 disabled={unlocking}
                 onClick={() => void handleResetTrip(false)}
@@ -541,11 +589,14 @@ export default function App() {
                   config={config}
                   state={state}
                   checking={checking}
+                  unlocking={unlocking}
                   hideIp={false}
                   discoveredApps={discoveredApps}
                   scanningApps={scanningApps}
                   onInspect={() => void handleInspect()}
                   onLockCurrentIp={() => void handleLockCurrentIp()}
+                  onUpdateLockedIpAndUnlock={() => void handleUpdateLockedIpAndUnlock()}
+                  onClearLockedIpAndUnlock={() => void handleClearLockedIpAndUnlock()}
                   onScanApps={handleScanLocalApps}
                   onUpdateConfig={updateConfig}
                   onOpenSettings={() => setTab('settings')}
@@ -774,7 +825,43 @@ export default function App() {
               {unlockBlockedReason}
             </div>
 
-            <div className="flex items-center justify-end gap-2">
+            {isIpDriftBlocked && (
+              <div className="mb-4 rounded-xl border border-[#ECECF0] bg-[#FAFBFD] px-3.5 py-2.5 text-xs text-neutral-600 dark:border-[#2C2C2E] dark:bg-[#1E1E20] dark:text-neutral-300">
+                <div>
+                  当前锁定基准为 <span className="font-mono font-semibold">{lockedIpTrimmed}</span>，
+                  但实际出口为 <span className="font-mono font-semibold">{currentExitIp}</span>。
+                </div>
+                <div className="mt-1 text-[11px] text-neutral-400">
+                  {proxyMode === 'global'
+                    ? '全局模式下建议更新锁定为当前新节点 IP 后解除熔断。'
+                    : '如已主动更换节点，可直接更新锁定为当前 IP，或放开 IP 锁定后自动解除熔断。'}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {isIpDriftBlocked && (
+                <>
+                  <button
+                    type="button"
+                    disabled={unlocking}
+                    onClick={() => void handleUpdateLockedIpAndUnlock()}
+                    className="rounded-xl bg-[#34C759] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+                  >
+                    {unlocking ? '处理中...' : '更新为当前 IP 并解除'}
+                  </button>
+                  {proxyMode !== 'global' && (
+                    <button
+                      type="button"
+                      disabled={unlocking}
+                      onClick={() => void handleClearLockedIpAndUnlock()}
+                      className="rounded-xl border border-[#34C759]/45 bg-white px-3.5 py-2 text-xs font-medium text-[#1f8b3c] transition-colors hover:bg-[#34C759]/8 disabled:opacity-60 dark:bg-[#1C1C1E] dark:text-[#30D158]"
+                    >
+                      放开 IP 锁定并解除
+                    </button>
+                  )}
+                </>
+              )}
               <button
                 type="button"
                 disabled={unlocking}
@@ -787,7 +874,11 @@ export default function App() {
                 type="button"
                 disabled={unlocking}
                 onClick={() => void handleResetTrip(false)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#34C759] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+                className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-medium transition-colors disabled:opacity-60 ${
+                  isIpDriftBlocked
+                    ? 'border border-[#E2E2E7] bg-white text-neutral-700 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200'
+                    : 'bg-[#34C759] text-white hover:bg-[#2fb851]'
+                }`}
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${unlocking ? 'animate-spin' : ''}`} />
                 <span>{unlocking ? '检测中...' : '重新检测并解除'}</span>

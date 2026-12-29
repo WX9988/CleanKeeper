@@ -553,12 +553,33 @@ function createWindow(startHidden = false) {
     void mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
 
+  mainWindow.on('show', () => {
+    guardEngine?.setWindowVisible(!mainWindow?.isMinimized());
+  });
+  mainWindow.on('restore', () => {
+    guardEngine?.setWindowVisible(
+      Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible())
+    );
+  });
+  mainWindow.on('hide', () => {
+    guardEngine?.setWindowVisible(false);
+  });
+  mainWindow.on('minimize', () => {
+    guardEngine?.setWindowVisible(false);
+  });
+  mainWindow.on('closed', () => {
+    guardEngine?.setWindowVisible(false);
+    mainWindow = null;
+  });
+
   mainWindow.on('close', (event) => {
     if (!isQuitting) {
       event.preventDefault();
       hideToSilentBackground();
     }
   });
+
+  guardEngine?.setWindowVisible(!startHidden);
 }
 
 function registerIpc() {
@@ -827,12 +848,14 @@ if (gotSingleInstanceLock) {
 
 app.on('before-quit', (event) => {
   isQuitting = true;
+  guardEngine?.setWindowVisible(false);
   if (quitCleanupDone || !guardEngine) return;
   event.preventDefault();
   quitCleanupDone = true;
   const cleanup = guardEngine.stopWatching().catch(() => {});
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 4500));
   void Promise.race([cleanup, timeout]).finally(() => {
+    guardEngine?.dispose();
     app.quit();
   });
 });
