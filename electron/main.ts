@@ -1,4 +1,6 @@
+import fs from 'fs';
 import path from 'path';
+import { spawn } from 'child_process';
 import {
   app,
   BrowserWindow,
@@ -27,7 +29,13 @@ import {
   runConnectivityTest,
   runPingBatch,
 } from './core/networkTools';
-import { extractFileIconDataUrl, listInstalledApps, scanLocalApps } from './platform/appScanner';
+import {
+  extractFileIconDataUrl,
+  isKnownProxyClientPath,
+  listInstalledApps,
+  scanLocalApps,
+  scanLocalProxyClients,
+} from './platform/appScanner';
 import {
   CleanKeeperConfig,
   ConnectivityRegionId,
@@ -159,9 +167,9 @@ function buildStatusTrayIcon(status: GuardStatus): Electron.NativeImage {
   const cy = actual.height * 0.76;
   const outerR = actual.width * 0.23;
   const innerR = actual.width * 0.165;
-  const dotR = status === 'watching' ? 52 : 255;
-  const dotG = status === 'watching' ? 199 : 59;
-  const dotB = status === 'watching' ? 89 : 48;
+  const dotR = status === 'watching' ? 52 : status === 'waiting_proxy' ? 255 : 255;
+  const dotG = status === 'watching' ? 199 : status === 'waiting_proxy' ? 149 : 59;
+  const dotB = status === 'watching' ? 89 : status === 'waiting_proxy' ? 0 : 48;
 
   for (let y = Math.floor(cy - outerR - 1); y < actual.height; y += 1) {
     if (y < 0) continue;
@@ -219,12 +227,20 @@ function updateTray(snapshot: GuardStateSnapshot) {
     ? '未登录'
     : snapshot.status === 'watching'
     ? '守护中'
+    : snapshot.status === 'waiting_proxy'
+    ? '等待代理中'
     : snapshot.status === 'tripped'
     ? '已触发熔断'
     : '待机中';
 
   const statusDot =
-    snapshot.status === 'watching' ? '●' : snapshot.status === 'tripped' ? '▲' : '○';
+    snapshot.status === 'watching'
+      ? '●'
+      : snapshot.status === 'waiting_proxy'
+      ? '◐'
+      : snapshot.status === 'tripped'
+      ? '▲'
+      : '○';
 
   const lockedCount = cfg.apps.filter((a) => a.region !== 'domestic' && Boolean(a.launchLocked)).length;
   const lockSuffix =
@@ -237,6 +253,8 @@ function updateTray(snapshot: GuardStateSnapshot) {
       ? ' 未登录'
       : snapshot.status === 'watching'
       ? ` 守护中${lastMs !== null ? ` · ${lastMs}ms` : ''}`
+      : snapshot.status === 'waiting_proxy'
+      ? ' 等待代理'
       : snapshot.status === 'tripped'
       ? ' 已熔断'
       : ' 待机';
@@ -275,12 +293,14 @@ function updateTray(snapshot: GuardStateSnapshot) {
       label:
         snapshot.status === 'watching'
           ? '暂停守护'
+          : snapshot.status === 'waiting_proxy'
+          ? '停止等待代理'
           : isLoggedIn
           ? '启动守护'
           : '启动守护（需先登录）',
-      enabled: isLoggedIn || snapshot.status === 'watching',
+      enabled: isLoggedIn || snapshot.status === 'watching' || snapshot.status === 'waiting_proxy',
       click: async () => {
-        if (snapshot.status === 'watching') {
+        if (snapshot.status === 'watching' || snapshot.status === 'waiting_proxy') {
           await guardEngine.stopWatching();
         } else {
           if (!authStore.getCachedSession()) {
@@ -521,10 +541,23 @@ function createWindow(startHidden = false) {
   });
 
   mainWindow.on('close', (event) => {
-    if (!isQuitting) {
+    if (isQuitting) return;
+    if (!authStore?.getCachedSession()) {
+      isQuitting = true;
+      return;
+    }
+    const snapshot = guardEngine?.getSnapshot();
+    if (snapshot?.status === 'watching') {
       event.preventDefault();
       hideToSilentBackground();
+      return;
     }
+    event.preventDefault();
+    showMainWindow();
+    sendToRenderer('ck:close-requested', {
+      status: snapshot?.status || 'idle',
+      detectedProxyState: snapshot?.lastReport?.detectedProxyState || 'unknown',
+    });
   });
 
   guardEngine?.setWindowVisible(!startHidden);
@@ -611,6 +644,10 @@ function registerIpc() {
   ipcMain.handle('ck:hideToBackground', () => {
     hideToSilentBackground();
   });
+  ipcMain.handle('ck:quitApp', () => {
+    isQuitting = true;
+    app.quit();
+  });
   ipcMain.handle('ck:resetTrip', (_e, force?: boolean) => guardEngine.resetTrip(Boolean(force)));
   ipcMain.handle('ck:emergencyKill', () => guardEngine.emergencyKillNow());
   ipcMain.handle('ck:safeLaunchApp', (_e, appId: string) => guardEngine.safeLaunchApp(appId));
@@ -632,6 +669,23 @@ function registerIpc() {
     return guardEngine.getSnapshot();
   });
   ipcMain.handle('ck:scanLocalApps', () => scanLocalApps(configStore.get().apps));
+  ipcMain.handle('ck:scanProxyClients', () => scanLocalProxyClients());
+  ipcMain.handle('ck:launchProxyClient', async (_e, executablePath: string) => {
+    const targetPath = typeof executablePath === 'string' ? executablePath.trim() : '';
+    if (!targetPath || !isKnownProxyClientPath(targetPath)) {
+      return { ok: false, message: '未找到有效的本地代理软件路径' };
+    }
+    try {
+      if (process.platform === 'darwin' && targetPath.toLowerCase().endsWith('.app')) {
+        spawn('open', ['-a', targetPath], { detached: true, stdio: 'ignore' }).unref();
+      } else {
+        spawn(targetPath, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
+      }
+      return { ok: true, message: '已尝试启动代理软件' };
+    } catch {
+      return { ok: false, message: '拉起代理软件失败，请手动打开' };
+    }
+  });
   ipcMain.handle('ck:listInstalledApps', () => listInstalledApps());
   ipcMain.handle('ck:getFileIcon', (_e, filePath: string) => extractFileIconDataUrl(filePath));
   ipcMain.handle('ck:runConnectivityTest', (_e, region?: ConnectivityRegionId) =>
@@ -750,10 +804,28 @@ if (gotSingleInstanceLock) {
   });
 
   guardEngine.on('launch-blocked', (reason: string) => {
-    if (Notification.isSupported()) {
+    if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
       new Notification({
         title: 'CleanKeeper 离线断网锁提醒',
         body: reason,
+      }).show();
+    }
+  });
+
+  guardEngine.on('proxy-ready', (msg: string) => {
+    if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
+      new Notification({
+        title: 'CleanKeeper 已自动开始护航',
+        body: msg,
+      }).show();
+    }
+  });
+
+  guardEngine.on('auto-shield-blocked', (msg: string) => {
+    if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
+      new Notification({
+        title: 'CleanKeeper 防呆拦截提醒',
+        body: msg,
       }).show();
     }
   });
@@ -784,6 +856,45 @@ if (gotSingleInstanceLock) {
   }
 
   setTimeout(() => {
+    void (async () => {
+      try {
+        const currentCfg = configStore.get();
+        const defaultAutoBackfillIds = new Set(['claude-desktop', 'orca', 'cursor', 'chatgpt']);
+        const needsBackfill = currentCfg.apps.some(
+          (a) =>
+            a.region !== 'domestic' &&
+            (a.enabled || defaultAutoBackfillIds.has(a.id)) &&
+            (!a.executablePath || !fs.existsSync(a.executablePath))
+        );
+        if (!needsBackfill) return;
+
+        const scanned = await scanLocalApps(currentCfg.apps);
+        const byId = new Map(scanned.map((d) => [d.id, d]));
+        let changed = false;
+        const nextApps = currentCfg.apps.map((a) => {
+          if (a.region === 'domestic') return a;
+          if (!a.enabled && !defaultAutoBackfillIds.has(a.id)) return a;
+          const hasValidExe = Boolean(a.executablePath && fs.existsSync(a.executablePath));
+          if (hasValidExe && a.iconDataUrl) return a;
+          const matched = byId.get(a.id);
+          if (!matched?.executablePath) return a;
+          changed = true;
+          return {
+            ...a,
+            executablePath: hasValidExe ? a.executablePath : matched.executablePath,
+            iconDataUrl: a.iconDataUrl || matched.iconDataUrl,
+          };
+        });
+        if (changed) {
+          saveAndBroadcastConfig({ ...currentCfg, apps: nextApps });
+          void guardEngine.syncLaunchLocks();
+        }
+      } catch {
+      }
+    })();
+  }, 1500);
+
+  setTimeout(() => {
     void listInstalledApps();
   }, 3500);
 
@@ -800,7 +911,7 @@ app.on('before-quit', (event) => {
   if (quitCleanupDone || !guardEngine) return;
   event.preventDefault();
   quitCleanupDone = true;
-  const cleanup = guardEngine.stopWatching().catch(() => {});
+  const cleanup = guardEngine.cleanupOnQuit().catch(() => {});
   const timeout = new Promise<void>((resolve) => setTimeout(resolve, 4500));
   void Promise.race([cleanup, timeout]).finally(() => {
     guardEngine?.dispose();

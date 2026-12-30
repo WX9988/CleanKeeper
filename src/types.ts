@@ -1,9 +1,22 @@
 export type GuardMode = 'lite' | 'strict';
 export type ProxyMode = 'rule' | 'global' | 'direct';
 export type TripAction = 'kill_process' | 'firewall_block' | 'disable_network';
-export type GuardStatus = 'idle' | 'watching' | 'tripped';
+export type GuardStatus = 'idle' | 'waiting_proxy' | 'watching' | 'tripped';
+export type DetectedProxyState = 'no_proxy' | 'rule' | 'global' | 'unknown';
 export type HealthVerdict = 'clean' | 'caution' | 'danger' | 'unknown';
 export type ThemeMode = 'system' | 'light' | 'dark';
+
+export interface DetectedProxyClient {
+  id: string;
+  name: string;
+  executablePath: string;
+  iconDataUrl?: string;
+}
+
+export interface CloseRequestPayload {
+  status: GuardStatus;
+  detectedProxyState: DetectedProxyState;
+}
 
 export type AppRegion = 'overseas' | 'domestic';
 
@@ -113,6 +126,7 @@ export interface GuardPolicy {
   silentOnGuard: boolean;
   autoStartOnLogin: boolean;
   autoGuardOnStart: boolean;
+  blockOverseasWhenNoProxy: boolean;
   theme: ThemeMode;
 }
 
@@ -125,6 +139,7 @@ export interface CleanKeeperConfig {
 export interface IpInspectionReport {
   checkedAt: string;
   proxyMode: ProxyMode;
+  detectedProxyState: DetectedProxyState;
   defaultIp: string | null;
   directIp: string | null;
   cloudflareIp: string | null;
@@ -263,7 +278,9 @@ export interface GuardStateSnapshot {
   startedAt: string | null;
   platform: string;
   firewallActive: boolean;
+  isAdminPrivileged: boolean;
   sealedLaunchLockIds: string[];
+  autoShieldedAppIds: string[];
   lastReport: IpInspectionReport | null;
   activeProcesses: ProcessMatch[];
   lastTripReason: string | null;
@@ -371,6 +388,8 @@ export interface CleanKeeperApi {
   unlockAllLaunchLocks: () => Promise<LaunchLockActionResult>;
   refreshProcesses: () => Promise<GuardStateSnapshot>;
   scanLocalApps: () => Promise<DiscoveredApp[]>;
+  scanProxyClients: () => Promise<DetectedProxyClient[]>;
+  launchProxyClient: (executablePath: string) => Promise<{ ok: boolean; message?: string }>;
   listInstalledApps: () => Promise<DiscoveredApp[]>;
   getFileIcon: (filePath: string) => Promise<string | undefined>;
   pickExecutable: () => Promise<string | null>;
@@ -382,9 +401,11 @@ export interface CleanKeeperApi {
   submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
+  quitApp: () => Promise<void>;
   onStateChange: (cb: (state: GuardStateSnapshot) => void) => () => void;
   onConfigChange: (cb: (config: CleanKeeperConfig) => void) => () => void;
   onSessionChange: (cb: (session: UserSession | null) => void) => () => void;
+  onCloseRequested: (cb: (payload: CloseRequestPayload) => void) => () => void;
 }
 
 declare global {

@@ -1,9 +1,22 @@
 export type GuardMode = 'lite' | 'strict';
 export type ProxyMode = 'rule' | 'global' | 'direct';
 export type TripAction = 'kill_process' | 'firewall_block' | 'disable_network';
-export type GuardStatus = 'idle' | 'watching' | 'tripped';
+export type GuardStatus = 'idle' | 'waiting_proxy' | 'watching' | 'tripped';
+export type DetectedProxyState = 'no_proxy' | 'rule' | 'global' | 'unknown';
 export type HealthVerdict = 'clean' | 'caution' | 'danger' | 'unknown';
 export type ThemeMode = 'system' | 'light' | 'dark';
+
+export interface DetectedProxyClient {
+  id: string;
+  name: string;
+  executablePath: string;
+  iconDataUrl?: string;
+}
+
+export interface CloseRequestPayload {
+  status: GuardStatus;
+  detectedProxyState: DetectedProxyState;
+}
 
 export type AppRegion = 'overseas' | 'domestic';
 
@@ -113,6 +126,7 @@ export interface GuardPolicy {
   silentOnGuard: boolean;
   autoStartOnLogin: boolean;
   autoGuardOnStart: boolean;
+  blockOverseasWhenNoProxy: boolean;
   theme: ThemeMode;
 }
 
@@ -125,6 +139,7 @@ export interface CleanKeeperConfig {
 export interface IpInspectionReport {
   checkedAt: string;
   proxyMode: ProxyMode;
+  detectedProxyState: DetectedProxyState;
   defaultIp: string | null;
   directIp: string | null;
   cloudflareIp: string | null;
@@ -263,7 +278,9 @@ export interface GuardStateSnapshot {
   startedAt: string | null;
   platform: NodeJS.Platform;
   firewallActive: boolean;
+  isAdminPrivileged: boolean;
   sealedLaunchLockIds: string[];
+  autoShieldedAppIds: string[];
   lastReport: IpInspectionReport | null;
   activeProcesses: ProcessMatch[];
   lastTripReason: string | null;

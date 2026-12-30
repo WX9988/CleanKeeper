@@ -428,6 +428,35 @@ export default function SettingsPage({
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                  未开代理时自动防呆拦截海外软件
+                </span>
+                <InfoTip
+                  text="仅在检测到未开代理 / 出口在国内时生效；Windows 管理员自动启用 0ms 防火墙首包阻断，非管理员或 macOS 使用 500ms 进程拦截；绝不拦截微信等国内软件与浏览器，也不影响规则分流"
+                  align="left"
+                />
+              </div>
+              <AppleSwitch
+                checked={config.policy.blockOverseasWhenNoProxy !== false}
+                onChange={() =>
+                  void onUpdateConfig({
+                    ...config,
+                    policy: {
+                      ...config.policy,
+                      blockOverseasWhenNoProxy: !(config.policy.blockOverseasWhenNoProxy !== false),
+                    },
+                  })
+                }
+              />
+            </div>
+            <div className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+              仅在检测到未开代理 / 出口在国内时生效；Windows 管理员自动启用 0ms 防火墙首包阻断，非管理员或 macOS 使用 500ms 进程拦截；绝不拦截微信等国内软件与浏览器，也不影响规则分流
+            </div>
+          </div>
+
+          <div className="px-5 py-3.5">
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center gap-1.5">
+                <span className="text-sm font-medium text-neutral-900 dark:text-white">
                   启动守护后静默后台运行
                 </span>
                 <InfoTip

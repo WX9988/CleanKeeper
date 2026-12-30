@@ -4,9 +4,11 @@ import {
   AuthClientConfig,
   AuthResult,
   CleanKeeperConfig,
+  CloseRequestPayload,
   ConnectivityRegionId,
   ConnectivitySiteResult,
   CustomIpLookupResult,
+  DetectedProxyClient,
   DiscoveredApp,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
@@ -66,6 +68,8 @@ export interface CleanKeeperApi {
   unlockAllLaunchLocks: () => Promise<LaunchLockActionResult>;
   refreshProcesses: () => Promise<GuardStateSnapshot>;
   scanLocalApps: () => Promise<DiscoveredApp[]>;
+  scanProxyClients: () => Promise<DetectedProxyClient[]>;
+  launchProxyClient: (executablePath: string) => Promise<{ ok: boolean; message?: string }>;
   listInstalledApps: () => Promise<DiscoveredApp[]>;
   getFileIcon: (filePath: string) => Promise<string | undefined>;
   pickExecutable: () => Promise<string | null>;
@@ -77,9 +81,11 @@ export interface CleanKeeperApi {
   submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
+  quitApp: () => Promise<void>;
   onStateChange: (cb: (state: GuardStateSnapshot) => void) => () => void;
   onConfigChange: (cb: (config: CleanKeeperConfig) => void) => () => void;
   onSessionChange: (cb: (session: UserSession | null) => void) => () => void;
+  onCloseRequested: (cb: (payload: CloseRequestPayload) => void) => () => void;
 }
 
 const api: CleanKeeperApi = {
@@ -122,6 +128,8 @@ const api: CleanKeeperApi = {
   unlockAllLaunchLocks: () => ipcRenderer.invoke('ck:unlockAllLaunchLocks'),
   refreshProcesses: () => ipcRenderer.invoke('ck:refreshProcesses'),
   scanLocalApps: () => ipcRenderer.invoke('ck:scanLocalApps'),
+  scanProxyClients: () => ipcRenderer.invoke('ck:scanProxyClients'),
+  launchProxyClient: (executablePath) => ipcRenderer.invoke('ck:launchProxyClient', executablePath),
   listInstalledApps: () => ipcRenderer.invoke('ck:listInstalledApps'),
   getFileIcon: (filePath) => ipcRenderer.invoke('ck:getFileIcon', filePath),
   pickExecutable: () => ipcRenderer.invoke('ck:pickExecutable'),
@@ -133,6 +141,7 @@ const api: CleanKeeperApi = {
   submitFeedback: (input) => ipcRenderer.invoke('ck:submitFeedback', input),
   openExternal: (url) => ipcRenderer.invoke('ck:openExternal', url),
   hideToBackground: () => ipcRenderer.invoke('ck:hideToBackground'),
+  quitApp: () => ipcRenderer.invoke('ck:quitApp'),
   onStateChange: (cb) => {
     const handler = (_event: Electron.IpcRendererEvent, snapshot: GuardStateSnapshot) =>
       cb(snapshot);
@@ -148,6 +157,12 @@ const api: CleanKeeperApi = {
     const handler = (_event: Electron.IpcRendererEvent, next: UserSession | null) => cb(next);
     ipcRenderer.on('ck:session', handler);
     return () => ipcRenderer.removeListener('ck:session', handler);
+  },
+  onCloseRequested: (cb) => {
+    const handler = (_event: Electron.IpcRendererEvent, payload: CloseRequestPayload) =>
+      cb(payload);
+    ipcRenderer.on('ck:close-requested', handler);
+    return () => ipcRenderer.removeListener('ck:close-requested', handler);
   },
 };
 

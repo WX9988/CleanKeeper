@@ -3,11 +3,30 @@ import net from 'net';
 import os from 'os';
 import {
   CustomIpLookupResult,
+  DetectedProxyState,
   GuardPolicy,
   HealthVerdict,
   IpInspectionReport,
   ProxyMode,
 } from '../types';
+
+export function classifyDetectedProxyState(params: {
+  defaultIp: string | null;
+  isBlockedRegion: boolean;
+  chinaIp: string | null;
+  directIp: string | null;
+}): DetectedProxyState {
+  if (!params.defaultIp || params.isBlockedRegion) {
+    return 'no_proxy';
+  }
+  if (
+    (params.chinaIp && params.chinaIp !== params.defaultIp) ||
+    (params.directIp && params.directIp !== params.defaultIp)
+  ) {
+    return 'rule';
+  }
+  return 'global';
+}
 
 const CHINA_ISP_IPV6_RE = /^(2408|2409|240e|2400:da00|2402:4e00|240c):/i;
 
@@ -661,6 +680,7 @@ export async function runIpInspection(
     return {
       checkedAt,
       proxyMode,
+      detectedProxyState: 'no_proxy',
       defaultIp: null,
       directIp,
       cloudflareIp: cf.ip,
@@ -711,6 +731,12 @@ export async function runIpInspection(
 
   const blockedSet = new Set(policy.blockedCountries.map((c) => c.toUpperCase()));
   const isBlockedRegion = Boolean(countryCode && blockedSet.has(countryCode.toUpperCase()));
+  const detectedProxyState = classifyDetectedProxyState({
+    defaultIp,
+    isBlockedRegion,
+    chinaIp: cnExit.ip,
+    directIp,
+  });
 
   const ipv6Eval = classifyIpv6Leak(
     hostSec.publicIpv6Addresses,
@@ -781,6 +807,7 @@ export async function runIpInspection(
   return {
     checkedAt,
     proxyMode,
+    detectedProxyState,
     defaultIp,
     directIp,
     cloudflareIp: cf.ip,

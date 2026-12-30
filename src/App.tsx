@@ -24,9 +24,13 @@ import {
   Pause,
   ArrowRight,
   Minimize2,
+  Clock,
+  ExternalLink,
 } from 'lucide-react';
 import {
   CleanKeeperConfig,
+  CloseRequestPayload,
+  DetectedProxyClient,
   DiscoveredApp,
   GuardStateSnapshot,
   RemoteAppConfig,
@@ -114,11 +118,17 @@ export default function App() {
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [proxyClients, setProxyClients] = useState<DetectedProxyClient[]>([]);
+  const [launchingProxyPath, setLaunchingProxyPath] = useState<string | null>(null);
+  const [closeConfirmPayload, setCloseConfirmPayload] = useState<CloseRequestPayload | null>(null);
+  const [closeActionBusy, setCloseActionBusy] = useState(false);
+  const [showNoProxyModal, setShowNoProxyModal] = useState(false);
 
   useEffect(() => {
     let unsubState: (() => void) | undefined;
     let unsubConfig: (() => void) | undefined;
     let unsubSession: (() => void) | undefined;
+    let unsubCloseReq: (() => void) | undefined;
     (async () => {
       const [sess, cfg, snap] = await Promise.all([
         window.cleanKeeper.getSession(),
@@ -135,16 +145,40 @@ export default function App() {
       unsubState = window.cleanKeeper.onStateChange((next) => setState(next));
       unsubConfig = window.cleanKeeper.onConfigChange((next) => setConfig(next));
       unsubSession = window.cleanKeeper.onSessionChange((next) => setSession(next));
+      unsubCloseReq = window.cleanKeeper.onCloseRequested((payload) => {
+        setCloseConfirmPayload(payload);
+        void window.cleanKeeper
+          .scanProxyClients()
+          .then(setProxyClients)
+          .catch(() => {});
+      });
       void window.cleanKeeper.getRemoteAppConfig().then((rc) => {
         if (rc) setRemoteConfig(rc);
       });
+      void window.cleanKeeper
+        .scanProxyClients()
+        .then(setProxyClients)
+        .catch(() => {});
     })();
     return () => {
       if (unsubState) unsubState();
       if (unsubConfig) unsubConfig();
       if (unsubSession) unsubSession();
+      if (unsubCloseReq) unsubCloseReq();
     };
   }, []);
+
+  useEffect(() => {
+    if (state?.status === 'watching') {
+      setShowNoProxyModal(false);
+      setCloseConfirmPayload(null);
+    } else if (state?.status === 'waiting_proxy' && proxyClients.length === 0) {
+      void window.cleanKeeper
+        .scanProxyClients()
+        .then(setProxyClients)
+        .catch(() => {});
+    }
+  }, [state?.status]);
 
   useEffect(() => {
     const mode: ThemeMode = config?.policy.theme || 'system';
@@ -209,17 +243,62 @@ export default function App() {
     }
   };
 
+  const handleLaunchProxyClient = async (client: DetectedProxyClient) => {
+    setLaunchingProxyPath(client.executablePath);
+    try {
+      await window.cleanKeeper.launchProxyClient(client.executablePath);
+    } finally {
+      setTimeout(() => {
+        setLaunchingProxyPath((cur) => (cur === client.executablePath ? null : cur));
+      }, 1200);
+    }
+  };
+
   const handleToggleGuard = async () => {
     setToggling(true);
     try {
-      if (state.status === 'watching') {
+      if (state.status === 'watching' || state.status === 'waiting_proxy') {
         await window.cleanKeeper.stopWatching();
+        setShowNoProxyModal(false);
       } else {
-        await window.cleanKeeper.startWatching();
+        const nextSnap = await window.cleanKeeper.startWatching();
+        if (nextSnap.status === 'waiting_proxy') {
+          void window.cleanKeeper
+            .scanProxyClients()
+            .then(setProxyClients)
+            .catch(() => {});
+          setShowNoProxyModal(true);
+        }
       }
     } finally {
       setToggling(false);
     }
+  };
+
+  const handleCloseGuardStartWatching = async () => {
+    if (closeActionBusy) return;
+    setCloseActionBusy(true);
+    try {
+      const nextSnap = await window.cleanKeeper.startWatching();
+      setCloseConfirmPayload(null);
+      if (nextSnap.status === 'watching') {
+        await window.cleanKeeper.hideToBackground();
+      } else if (nextSnap.status === 'waiting_proxy') {
+        setShowNoProxyModal(true);
+      }
+    } finally {
+      setCloseActionBusy(false);
+    }
+  };
+
+  const handleCloseGuardHide = async () => {
+    setCloseConfirmPayload(null);
+    await window.cleanKeeper.hideToBackground();
+  };
+
+  const handleCloseGuardQuit = async () => {
+    setCloseConfirmPayload(null);
+    await window.cleanKeeper.quitApp();
   };
 
   const handleResetTrip = async (force = false) => {
@@ -314,7 +393,12 @@ export default function App() {
       : activeNetCoffeeTool?.label || 'CleanKeeper';
 
   const isWatching = state.status === 'watching';
+  const isWaitingProxy = state.status === 'waiting_proxy';
   const isTripped = state.status === 'tripped';
+  const primaryProxyClient = proxyClients[0] || null;
+  const closeEffectiveProxyState =
+    state.lastReport?.detectedProxyState || closeConfirmPayload?.detectedProxyState || 'unknown';
+  const isCloseNoProxy = closeEffectiveProxyState === 'no_proxy';
   const proxyMode = config.policy.proxyMode || 'rule';
   const lockedIpTrimmed = config.policy.lockedIp.trim();
   const currentExitIp = state.lastReport?.defaultIp?.trim() || '';
@@ -450,6 +534,8 @@ export default function App() {
               text={
                 isWatching
                   ? '守护运行中 · 再次点击可暂停守护'
+                  : isWaitingProxy
+                  ? '正在等待代理开启，打开代理后自动进入守护 · 再次点击可停止等待'
                   : '点击启动实时守护（启动前自动执行网络体检）'
               }
             >
@@ -459,6 +545,8 @@ export default function App() {
                 className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
                   isWatching
                     ? 'border border-[#34C759]/35 bg-[#34C759]/12 text-[#1f8b3c] hover:bg-[#34C759]/20 dark:text-[#30D158]'
+                    : isWaitingProxy
+                    ? 'border border-[#FF9500]/35 bg-[#FF9500]/12 text-[#b86200] hover:bg-[#FF9500]/20 dark:text-[#FFB340]'
                     : 'bg-[#34C759] text-white hover:bg-[#2fb851] dark:bg-[#30D158]'
                 }`}
               >
@@ -466,6 +554,11 @@ export default function App() {
                   <>
                     <Pause className="h-3.5 w-3.5 fill-current" />
                     <span>守护中 · 暂停</span>
+                  </>
+                ) : isWaitingProxy ? (
+                  <>
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>等待代理中 · 取消</span>
                   </>
                 ) : (
                   <>
@@ -524,6 +617,48 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {isWaitingProxy && !isTripped && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF9500]/25 bg-[#FF9500]/10 px-7 py-2.5 text-xs font-medium text-[#9A5B00] dark:border-[#FF9F0A]/30 dark:bg-[#FF9F0A]/12 dark:text-[#FFB340]">
+            <div className="flex items-center gap-2">
+              <Clock className="h-4 w-4 shrink-0" />
+              <span>
+                暂未检测到代理开启 · 正在等待代理上线（
+                {config.policy.blockOverseasWhenNoProxy !== false
+                  ? state.isAdminPrivileged
+                    ? '已启用 0ms 防火墙断网防呆'
+                    : '已启用 500ms 进程拦截防呆'
+                  : '未开启自动防呆'}
+                ，打开代理后自动进入守护）
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {primaryProxyClient && (
+                <button
+                  type="button"
+                  disabled={launchingProxyPath === primaryProxyClient.executablePath}
+                  onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[#FF9500] px-3 py-1 text-xs font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                  <span>
+                    {launchingProxyPath === primaryProxyClient.executablePath
+                      ? `正在打开 ${primaryProxyClient.name}...`
+                      : `一键打开 ${primaryProxyClient.name}`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={() => void handleToggleGuard()}
+                className="rounded-lg border border-[#FF9500]/40 bg-white/85 px-2.5 py-1 text-xs font-medium text-[#9A5B00] hover:bg-white disabled:opacity-60 dark:bg-[#242426] dark:text-[#FFB340]"
+              >
+                停止等待
+              </button>
+            </div>
+          </div>
+        )}
 
         {isTripped && state.lastTripReason && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF3B30]/25 bg-[#FF3B30]/10 px-7 py-2.5 text-xs font-medium text-[#d72b22] dark:text-[#FF6961]">
@@ -969,6 +1104,182 @@ export default function App() {
                   : isWatching || isTripped
                   ? '确认退出并停止守护'
                   : '确认退出登录'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showNoProxyModal && (
+        <div
+          onClick={() => setShowNoProxyModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF9500]/14 text-[#b86200] dark:text-[#FFB340]">
+                  <Clock className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    暂未检测到代理软件开启
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    已进入温和等待态，打开代理后会自动开启守护
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowNoProxyModal(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
+              您暂未开启代理软件，请先开启代理软件后再启动守护（已进入等待态，打开代理后会自动开启守护）。
+              {config.policy.blockOverseasWhenNoProxy !== false && (
+                <div className="mt-1.5 text-[11px] opacity-90">
+                  等待期间已启用
+                  {state.isAdminPrivileged ? ' 0ms 防火墙断网防呆' : ' 500ms 进程拦截防呆'}
+                  ，防止海外 AI 软件直连国内。
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              {primaryProxyClient && (
+                <button
+                  type="button"
+                  disabled={launchingProxyPath === primaryProxyClient.executablePath}
+                  onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF9500] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#e58600] disabled:opacity-60"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>
+                    {launchingProxyPath === primaryProxyClient.executablePath
+                      ? `正在打开 ${primaryProxyClient.name}...`
+                      : `一键打开 ${primaryProxyClient.name}`}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowNoProxyModal(false)}
+                className={`rounded-xl px-4 py-2 text-xs font-medium transition-colors ${
+                  primaryProxyClient
+                    ? 'border border-[#E2E2E7] bg-white text-neutral-700 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]'
+                    : 'bg-[#34C759] text-white hover:bg-[#2fb851]'
+                }`}
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {closeConfirmPayload && (
+        <div
+          onClick={() => {
+            if (!closeActionBusy) setCloseConfirmPayload(null);
+          }}
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF9500]/14 text-[#b86200] dark:text-[#FFB340]">
+                  <AlertTriangle className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    {isCloseNoProxy ? '暂未开启代理，守护尚未启动' : '您当前未开启网络守护'}
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    关闭窗口前请确认您的守护与退出方式
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={closeActionBusy}
+                onClick={() => setCloseConfirmPayload(null)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 disabled:opacity-40 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
+              当前未处于实时守护状态，隐藏或退出后 CleanKeeper 不会监测代理掉线或 IP 漂移，
+              <strong className="font-semibold">请注意不要误关代理工具</strong>
+              ，以免海外 AI 软件直连国内触发风控。
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {!isCloseNoProxy ? (
+                <button
+                  type="button"
+                  disabled={closeActionBusy}
+                  onClick={() => void handleCloseGuardStartWatching()}
+                  className="w-full rounded-xl bg-[#34C759] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+                >
+                  {closeActionBusy ? '正在开启守护...' : '立即开启守护并缩入后台'}
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={closeActionBusy}
+                    onClick={() => setCloseConfirmPayload(null)}
+                    className="w-full rounded-xl bg-[#34C759] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+                  >
+                    留在界面去开代理
+                  </button>
+                  {primaryProxyClient && (
+                    <button
+                      type="button"
+                      disabled={launchingProxyPath === primaryProxyClient.executablePath}
+                      onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#FF9500] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#e58600] disabled:opacity-60"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>
+                        {launchingProxyPath === primaryProxyClient.executablePath
+                          ? `正在打开 ${primaryProxyClient.name}...`
+                          : `一键打开 ${primaryProxyClient.name}`}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )}
+
+              <button
+                type="button"
+                disabled={closeActionBusy}
+                onClick={() => void handleCloseGuardHide()}
+                className="w-full rounded-xl border border-[#E2E2E7] bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
+              >
+                隐藏到托盘（暂不守护）
+              </button>
+
+              <button
+                type="button"
+                disabled={closeActionBusy}
+                onClick={() => void handleCloseGuardQuit()}
+                className="mt-0.5 w-full rounded-xl py-1.5 text-xs font-medium text-[#FF3B30] transition-colors hover:bg-[#FF3B30]/8 disabled:opacity-50 dark:text-[#FF453A]"
+              >
+                直接退出软件
               </button>
             </div>
           </div>

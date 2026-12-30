@@ -34,6 +34,14 @@ function computeInterfaceFingerprint(): string {
   return entries.join('|');
 }
 
+export interface GuardEngineDeps {
+  firewall?: FirewallManager;
+  runInspection?: typeof runIpInspection;
+  findProcesses?: typeof findProtectedProcesses;
+  terminateProcesses?: typeof terminateProcessMatches;
+  skipBackgroundTimers?: boolean;
+}
+
 export class GuardEngine extends EventEmitter {
   private status: GuardStatus = 'idle';
   private startedAt: string | null = null;
@@ -42,15 +50,25 @@ export class GuardEngine extends EventEmitter {
   private lastTripReason: string | null = null;
   private events: GuardEvent[] = [];
   private latencyHistory: LatencySample[] = [];
-  private firewall = new FirewallManager();
+  private firewall: FirewallManager;
+  private runInspectionFn: typeof runIpInspection;
+  private findProcessesFn: typeof findProtectedProcesses;
+  private terminateProcessesFn: typeof terminateProcessMatches;
 
   private ipTimer: NodeJS.Timeout | null = null;
   private fastWatchTimer: NodeJS.Timeout | null = null;
   private procTimer: NodeJS.Timeout | null = null;
+  private waitingProxyTimer: NodeJS.Timeout | null = null;
+  private autoShieldWatchdogTimer: NodeJS.Timeout | null = null;
   private idleLockTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private liveInspectTimer: NodeJS.Timeout | null = null;
   private notifiedLockedPids = new Set<string>();
+  private autoShieldNotifiedPids = new Set<string>();
+  private autoShieldInFlight = false;
+  private autoShieldActive = false;
+  private isAdminPrivileged = false;
+  private adminChecked = false;
   private baselineIfaceFingerprint = '';
   private inspectionInFlight = false;
   private inspectionSeq = 0;
@@ -60,10 +78,173 @@ export class GuardEngine extends EventEmitter {
   private lastHeartbeatTriggerIp: string | null = null;
   private lastHeartbeatTriggerAt = 0;
 
-  constructor(private getConfig: () => CleanKeeperConfig) {
+  constructor(private getConfig: () => CleanKeeperConfig, deps?: GuardEngineDeps) {
     super();
-    this.startLatencyHeartbeat();
-    this.startIdleLockWatcher();
+    this.firewall = deps?.firewall || new FirewallManager();
+    this.runInspectionFn = deps?.runInspection || runIpInspection;
+    this.findProcessesFn = deps?.findProcesses || findProtectedProcesses;
+    this.terminateProcessesFn = deps?.terminateProcesses || terminateProcessMatches;
+    if (!deps?.skipBackgroundTimers) {
+      this.startLatencyHeartbeat();
+      this.startIdleLockWatcher();
+      void this.refreshAdminPrivilege();
+    }
+  }
+
+  private async refreshAdminPrivilege(): Promise<boolean> {
+    const prev = this.isAdminPrivileged;
+    this.isAdminPrivileged =
+      process.platform === 'win32' ? await this.firewall.isWindowsAdmin() : false;
+    this.adminChecked = true;
+    if (prev !== this.isAdminPrivileged) {
+      this.emit('state', this.getSnapshot());
+    }
+    return this.isAdminPrivileged;
+  }
+
+  shouldAutoShieldNow(): boolean {
+    const cfg = this.getConfig();
+    return (
+      cfg.policy.blockOverseasWhenNoProxy !== false &&
+      this.status !== 'watching' &&
+      this.lastReport?.detectedProxyState === 'no_proxy'
+    );
+  }
+
+  private startAutoShieldWatchdog() {
+    if (this.autoShieldWatchdogTimer) return;
+    void this.runAutoShieldWatchdogTick();
+    this.autoShieldWatchdogTimer = setInterval(() => {
+      void this.runAutoShieldWatchdogTick();
+    }, 500);
+  }
+
+  private stopAutoShieldWatchdog() {
+    if (this.autoShieldWatchdogTimer) {
+      clearInterval(this.autoShieldWatchdogTimer);
+      this.autoShieldWatchdogTimer = null;
+    }
+  }
+
+  private async runAutoShieldWatchdogTick() {
+    if (this.autoShieldInFlight) return;
+    if (!this.shouldAutoShieldNow()) {
+      this.stopAutoShieldWatchdog();
+      this.autoShieldNotifiedPids.clear();
+      return;
+    }
+
+    this.autoShieldInFlight = true;
+    try {
+      const cfg = this.getConfig();
+      const targetApps = cfg.apps.filter(
+        (a) => a.region !== 'domestic' && a.enabled && a.category !== 'browser'
+      );
+      if (targetApps.length === 0) {
+        this.autoShieldNotifiedPids.clear();
+        return;
+      }
+
+      const matches = await this.findProcessesFn(targetApps);
+      if (!this.shouldAutoShieldNow()) {
+        this.autoShieldNotifiedPids.clear();
+        return;
+      }
+      if (matches.length === 0) {
+        this.autoShieldNotifiedPids.clear();
+        return;
+      }
+
+      const activeKeys = new Set(matches.map((m) => `${m.appId}:${m.pid}`));
+      for (const k of Array.from(this.autoShieldNotifiedPids)) {
+        if (!activeKeys.has(k)) this.autoShieldNotifiedPids.delete(k);
+      }
+
+      const fresh = matches.filter(
+        (m) => !this.autoShieldNotifiedPids.has(`${m.appId}:${m.pid}`)
+      );
+      if (fresh.length === 0) return;
+
+      const shieldedSet = new Set(this.firewall.getAutoShieldedAppIds());
+      const shieldedFresh: ProcessMatch[] = [];
+      const unshieldedFresh: ProcessMatch[] = [];
+
+      for (const m of fresh) {
+        this.autoShieldNotifiedPids.add(`${m.appId}:${m.pid}`);
+        if (shieldedSet.has(m.appId)) {
+          shieldedFresh.push(m);
+        } else {
+          unshieldedFresh.push(m);
+        }
+      }
+
+      if (unshieldedFresh.length > 0) {
+        await this.terminateProcessesFn(unshieldedFresh);
+        const appNames = Array.from(new Set(unshieldedFresh.map((m) => m.appName))).join('、');
+        const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
+        this.pushEvent('warn', msg);
+        this.emit('auto-shield-blocked', msg);
+      }
+
+      if (shieldedFresh.length > 0) {
+        const appNames = Array.from(new Set(shieldedFresh.map((m) => m.appName))).join('、');
+        const msg = `暂未开启代理，${appNames} 已被 0ms 防火墙断网防呆拦截，请先开启代理后再使用`;
+        this.pushEvent('warn', msg);
+        this.emit('auto-shield-blocked', msg);
+      }
+    } finally {
+      this.autoShieldInFlight = false;
+    }
+  }
+
+  async syncAutoShield(): Promise<void> {
+    if (this.shouldAutoShieldNow()) {
+      if (!this.adminChecked) {
+        await this.refreshAdminPrivilege();
+      }
+      if (process.platform === 'win32' && this.isAdminPrivileged) {
+        await this.firewall.sealAutoShieldApps(this.getConfig().apps);
+      } else if (this.firewall.getAutoShieldedAppIds().length > 0) {
+        await this.firewall.unsealAutoShieldApps(false);
+      }
+      this.startAutoShieldWatchdog();
+      if (!this.autoShieldActive) {
+        this.autoShieldActive = true;
+        this.pushEvent(
+          'info',
+          this.isAdminPrivileged
+            ? '未检测到代理开启，已启用 0ms 防火墙断网防呆'
+            : '未检测到代理开启，已启用 500ms 进程拦截防呆'
+        );
+      } else {
+        this.emit('state', this.getSnapshot());
+      }
+    } else {
+      this.stopAutoShieldWatchdog();
+      this.autoShieldNotifiedPids.clear();
+      const hadShield =
+        this.autoShieldActive || this.firewall.getAutoShieldedAppIds().length > 0;
+      if (hadShield) {
+        await this.firewall.unsealAutoShieldApps(false);
+        this.autoShieldActive = false;
+        this.emit('state', this.getSnapshot());
+      }
+    }
+  }
+
+  private startWaitingProxyTimer() {
+    if (this.waitingProxyTimer) return;
+    this.waitingProxyTimer = setInterval(() => {
+      if (this.status !== 'waiting_proxy' || this.inspectionInFlight) return;
+      void this.inspectNow(true, { silent: true });
+    }, 5000);
+  }
+
+  private stopWaitingProxyTimer() {
+    if (this.waitingProxyTimer) {
+      clearInterval(this.waitingProxyTimer);
+      this.waitingProxyTimer = null;
+    }
   }
 
   private startIdleLockWatcher() {
@@ -84,7 +265,7 @@ export class GuardEngine extends EventEmitter {
     );
     if (lockedApps.length === 0) return;
 
-    const matches = await findProtectedProcesses(
+    const matches = await this.findProcessesFn(
       lockedApps.map((a) => ({ ...a, enabled: true }))
     );
     if (matches.length === 0) {
@@ -100,7 +281,7 @@ export class GuardEngine extends EventEmitter {
 
     const appNames = Array.from(new Set(fresh.map((m) => m.appName))).join('、');
     if (process.platform === 'darwin') {
-      await terminateProcessMatches(fresh);
+      await this.terminateProcessesFn(fresh);
       const msg = `已拦截 ${appNames} 冷启动（当前未开启守护），请先通过 CleanKeeper 体检后安全启动`;
       this.pushEvent('warn', msg);
       this.emit('launch-blocked', msg);
@@ -129,6 +310,7 @@ export class GuardEngine extends EventEmitter {
 
   dispose() {
     this.stopTimers();
+    this.stopAutoShieldWatchdog();
     this.stopLiveInspectTimer();
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
@@ -140,10 +322,39 @@ export class GuardEngine extends EventEmitter {
     }
   }
 
+  async cleanupOnQuit(): Promise<void> {
+    this.stopTimers();
+    this.stopAutoShieldWatchdog();
+    this.stopLiveInspectTimer();
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.idleLockTimer) {
+      clearInterval(this.idleLockTimer);
+      this.idleLockTimer = null;
+    }
+    if (this.firewall.isActive()) {
+      await this.firewall.disableHardLock().catch(() => {});
+    }
+    this.status = 'idle';
+    this.startedAt = null;
+    this.lastTripReason = null;
+    this.autoShieldActive = false;
+    this.autoShieldNotifiedPids.clear();
+    await this.firewall.unsealAutoShieldApps(true).catch(() => {});
+    await this.firewall.sealAllLaunchLocks(this.getConfig().apps).catch(() => {});
+  }
+
   private startLiveInspectTimer() {
     if (this.liveInspectTimer) return;
     this.liveInspectTimer = setInterval(() => {
-      if (!this.windowVisible || this.status === 'watching' || this.inspectionInFlight) {
+      if (
+        !this.windowVisible ||
+        this.status === 'watching' ||
+        this.status === 'waiting_proxy' ||
+        this.inspectionInFlight
+      ) {
         return;
       }
       void this.inspectNow(false, { silent: true });
@@ -219,9 +430,12 @@ export class GuardEngine extends EventEmitter {
       const reportCfIp = this.lastReport?.cloudflareIp || null;
       const heartbeatChanged = Boolean(prevHeartbeatIp && newCfIp !== prevHeartbeatIp);
       const differsFromReport = Boolean(reportCfIp && newCfIp !== reportCfIp);
+      const proxyJustAppeared = Boolean(
+        !reportCfIp && this.lastReport?.detectedProxyState === 'no_proxy'
+      );
       this.lastHeartbeatCfIp = newCfIp;
 
-      if (heartbeatChanged || differsFromReport) {
+      if (heartbeatChanged || differsFromReport || proxyJustAppeared) {
         const now = Date.now();
         const samePending = this.inspectionInFlight && this.lastHeartbeatTriggerIp === newCfIp;
         const cooledDown =
@@ -253,7 +467,9 @@ export class GuardEngine extends EventEmitter {
       startedAt: this.startedAt,
       platform: process.platform,
       firewallActive: this.firewall.isActive(),
+      isAdminPrivileged: this.isAdminPrivileged,
       sealedLaunchLockIds: this.firewall.getSealedLaunchLockIds(),
+      autoShieldedAppIds: this.firewall.getAutoShieldedAppIds(),
       lastReport: this.lastReport,
       activeProcesses: this.activeProcesses,
       lastTripReason: this.lastTripReason,
@@ -274,7 +490,7 @@ export class GuardEngine extends EventEmitter {
     try {
       const cfg = this.getConfig();
       const prevReport = this.lastReport;
-      const report = await runIpInspection(cfg.policy, forceRefresh);
+      const report = await this.runInspectionFn(cfg.policy, forceRefresh);
       if (seq !== this.inspectionSeq) {
         return this.lastReport || report;
       }
@@ -291,7 +507,8 @@ export class GuardEngine extends EventEmitter {
         prevReport!.defaultIp === report.defaultIp &&
         prevReport!.countryCode === report.countryCode &&
         prevReport!.verdict === report.verdict &&
-        prevReport!.purityScore === report.purityScore;
+        prevReport!.purityScore === report.purityScore &&
+        prevReport!.detectedProxyState === report.detectedProxyState;
 
       if (!opts?.silent || !unchanged) {
         this.pushEvent(
@@ -306,8 +523,19 @@ export class GuardEngine extends EventEmitter {
         );
       }
 
-      if (this.status === 'watching') {
+      if (this.status === 'waiting_proxy') {
+        if (
+          (report.detectedProxyState === 'rule' || report.detectedProxyState === 'global') &&
+          !this.findPolicyViolation(report)
+        ) {
+          await this.enterWatchingWithReport(report, true);
+          return report;
+        }
+        await this.syncAutoShield();
+      } else if (this.status === 'watching') {
         await this.evaluateReport(report);
+      } else {
+        await this.syncAutoShield();
       }
 
       this.emit('state', this.getSnapshot());
@@ -321,32 +549,22 @@ export class GuardEngine extends EventEmitter {
 
   async refreshProcesses(): Promise<ProcessMatch[]> {
     const cfg = this.getConfig();
-    this.activeProcesses = await findProtectedProcesses(cfg.apps);
+    this.activeProcesses = await this.findProcessesFn(cfg.apps);
     this.emit('state', this.getSnapshot());
     return this.activeProcesses;
   }
 
-  async startWatching(): Promise<GuardStateSnapshot> {
+  private async enterWatchingWithReport(
+    report: IpInspectionReport,
+    fromWaitingProxy = false
+  ): Promise<GuardStateSnapshot> {
     const cfg = this.getConfig();
     this.stopTimers();
-    this.lastTripReason = null;
+    this.stopAutoShieldWatchdog();
+    this.autoShieldNotifiedPids.clear();
+    this.autoShieldActive = false;
 
-    this.pushEvent('info', '正在执行启动前网络体检...');
-    const report = await runIpInspection(cfg.policy, false);
-    this.lastReport = report;
-
-    const violation = this.findPolicyViolation(report);
-    if (violation) {
-      this.status = 'tripped';
-      this.startedAt = null;
-      this.lastTripReason = `启动前体检未通过：${violation}`;
-      this.pushEvent('danger', this.lastTripReason);
-      await this.firewall.sealAllLaunchLocks(cfg.apps);
-      await this.executeKillSwitch(this.lastTripReason);
-      this.emit('state', this.getSnapshot());
-      return this.getSnapshot();
-    }
-
+    await this.firewall.unsealAutoShieldApps(false);
     await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
 
     if (cfg.policy.mode === 'strict') {
@@ -357,10 +575,18 @@ export class GuardEngine extends EventEmitter {
     this.baselineIfaceFingerprint = computeInterfaceFingerprint();
     this.status = 'watching';
     this.startedAt = new Date().toISOString();
-    this.pushEvent(
-      'success',
-      `守护已启动 · 出口 ${report.defaultIp} (${report.countryCode || '??'})`
-    );
+    this.lastTripReason = null;
+
+    if (fromWaitingProxy) {
+      const readyMsg = '代理已就绪，CleanKeeper 已自动开始护航';
+      this.pushEvent('success', readyMsg);
+      this.emit('proxy-ready', readyMsg);
+    } else {
+      this.pushEvent(
+        'success',
+        `守护已启动 · 出口 ${report.defaultIp} (${report.countryCode || '??'})`
+      );
+    }
 
     this.fastWatchTimer = setInterval(() => {
       void this.runFastCheck();
@@ -380,7 +606,48 @@ export class GuardEngine extends EventEmitter {
     return this.getSnapshot();
   }
 
+  async startWatching(): Promise<GuardStateSnapshot> {
+    const cfg = this.getConfig();
+    this.stopTimers();
+    this.lastTripReason = null;
+
+    this.pushEvent('info', '正在执行启动前网络体检...');
+    const report = await this.runInspectionFn(cfg.policy, false);
+    this.lastReport = report;
+
+    if (report.detectedProxyState === 'no_proxy') {
+      this.status = 'waiting_proxy';
+      this.startedAt = null;
+      this.lastTripReason = null;
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      await this.syncAutoShield();
+      this.startWaitingProxyTimer();
+      this.pushEvent(
+        'warn',
+        '暂未检测到代理开启，已进入等待代理状态（打开代理后自动开始守护）'
+      );
+      this.emit('state', this.getSnapshot());
+      return this.getSnapshot();
+    }
+
+    const violation = this.findPolicyViolation(report);
+    if (violation) {
+      this.status = 'tripped';
+      this.startedAt = null;
+      this.lastTripReason = `启动前体检未通过：${violation}`;
+      this.pushEvent('danger', this.lastTripReason);
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      await this.executeKillSwitch(this.lastTripReason);
+      await this.syncAutoShield();
+      this.emit('state', this.getSnapshot());
+      return this.getSnapshot();
+    }
+
+    return this.enterWatchingWithReport(report, false);
+  }
+
   async stopWatching(): Promise<GuardStateSnapshot> {
+    const wasWaiting = this.status === 'waiting_proxy';
     this.stopTimers();
     if (this.firewall.isActive()) {
       const res = await this.firewall.disableHardLock();
@@ -390,7 +657,8 @@ export class GuardEngine extends EventEmitter {
     this.startedAt = null;
     this.lastTripReason = null;
     await this.firewall.sealAllLaunchLocks(this.getConfig().apps);
-    this.pushEvent('info', '网络守护已停止');
+    await this.syncAutoShield();
+    this.pushEvent('info', wasWaiting ? '已停止等待代理，恢复待机' : '网络守护已停止');
     this.emit('state', this.getSnapshot());
     return this.getSnapshot();
   }
@@ -405,6 +673,7 @@ export class GuardEngine extends EventEmitter {
     } else {
       await this.firewall.sealAllLaunchLocks(cfg.apps);
     }
+    await this.syncAutoShield();
     this.emit('state', this.getSnapshot());
   }
 
@@ -556,7 +825,7 @@ export class GuardEngine extends EventEmitter {
     }
 
     this.pushEvent('info', `安全启动核验中：正在为 ${target.name} 执行实时环境体检...`);
-    const report = await runIpInspection(cfg.policy, true);
+    const report = await this.runInspectionFn(cfg.policy, true);
     this.lastReport = report;
     const violation = this.findPolicyViolation(report);
     if (violation) {
@@ -630,7 +899,7 @@ export class GuardEngine extends EventEmitter {
     if (!force && !this.firewall.hasDisabledAdapters()) {
       const fp1 = computeInterfaceFingerprint();
       this.pushEvent('info', '正在核验网络恢复与稳定性...');
-      const report = await runIpInspection(cfg.policy, true);
+      const report = await this.runInspectionFn(cfg.policy, true);
       this.lastReport = report;
       await new Promise((r) => setTimeout(r, 600));
       const fp2 = computeInterfaceFingerprint();
@@ -660,6 +929,7 @@ export class GuardEngine extends EventEmitter {
     this.startedAt = null;
     this.lastTripReason = null;
     await this.firewall.sealAllLaunchLocks(cfg.apps);
+    await this.syncAutoShield();
     this.pushEvent(
       force ? 'warn' : 'success',
       force ? '已强制解除熔断，恢复待机' : '网络核验通过且无变动，已安全解除熔断'
@@ -682,6 +952,7 @@ export class GuardEngine extends EventEmitter {
     if (this.ipTimer) clearInterval(this.ipTimer);
     if (this.fastWatchTimer) clearInterval(this.fastWatchTimer);
     if (this.procTimer) clearInterval(this.procTimer);
+    this.stopWaitingProxyTimer();
     this.ipTimer = null;
     this.fastWatchTimer = null;
     this.procTimer = null;
@@ -748,6 +1019,7 @@ export class GuardEngine extends EventEmitter {
     this.pushEvent('danger', `触发熔断：${reason}`);
     await this.firewall.sealAllLaunchLocks(this.getConfig().apps);
     await this.executeKillSwitch(reason);
+    await this.syncAutoShield();
     this.emit('tripped', reason);
     this.emit('state', this.getSnapshot());
   }
@@ -777,15 +1049,15 @@ export class GuardEngine extends EventEmitter {
 
     await this.firewall.sealAllLaunchLocks(cfg.apps);
 
-    const matches = await findProtectedProcesses(cfg.apps);
+    const matches = await this.findProcessesFn(cfg.apps);
     this.activeProcesses = matches;
     if (matches.length === 0) {
       this.pushEvent('info', '未发现运行中的受保护进程');
       return;
     }
 
-    const res = await terminateProcessMatches(matches);
+    const res = await this.terminateProcessesFn(matches);
     this.pushEvent('danger', `已安全终止 ${res.killed} 个受保护进程（保留 CleanKeeper 本体运行）`);
-    this.activeProcesses = await findProtectedProcesses(cfg.apps);
+    this.activeProcesses = await this.findProcessesFn(cfg.apps);
   }
 }

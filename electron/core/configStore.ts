@@ -124,6 +124,7 @@ export const DEFAULT_CONFIG: CleanKeeperConfig = {
     silentOnGuard: true,
     autoStartOnLogin: true,
     autoGuardOnStart: true,
+    blockOverseasWhenNoProxy: true,
     theme: 'system',
   },
   apps: DEFAULT_APPS,
@@ -245,6 +246,10 @@ export class ConfigStore {
               typeof rawPolicy.autoGuardOnStart === 'boolean'
                 ? rawPolicy.autoGuardOnStart
                 : DEFAULT_CONFIG.policy.autoGuardOnStart,
+            blockOverseasWhenNoProxy:
+              typeof rawPolicy.blockOverseasWhenNoProxy === 'boolean'
+                ? rawPolicy.blockOverseasWhenNoProxy
+                : DEFAULT_CONFIG.policy.blockOverseasWhenNoProxy,
             theme:
               rawPolicy.theme === 'light' ||
               rawPolicy.theme === 'dark' ||

@@ -6,9 +6,26 @@ const execFileAsync = promisify(execFile);
 const RULE_PREFIX = 'CleanKeeper_StrictBlock_';
 const TRIP_RULE_PREFIX = 'CleanKeeper_TripBlock_';
 const LAUNCH_LOCK_PREFIX = 'CleanKeeper_LaunchLock_';
+export const AUTO_SHIELD_PREFIX = 'CleanKeeper_AutoShield_';
+
+export type FirewallExecRunner = (
+  file: string,
+  args: string[],
+  options?: { windowsHide?: boolean; timeout?: number }
+) => Promise<{ stdout: string; stderr: string }>;
 
 function sanitizeRuleKey(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+export function selectAutoShieldTargets(apps: ProtectedApp[]): ProtectedApp[] {
+  return apps.filter(
+    (a) =>
+      a.region !== 'domestic' &&
+      a.enabled &&
+      a.category !== 'browser' &&
+      Boolean(a.executablePath && a.executablePath.trim())
+  );
 }
 
 export interface FirewallResult {
@@ -21,8 +38,16 @@ export class FirewallManager {
   private activeRuleNames: string[] = [];
   private tripRuleNames: string[] = [];
   private sealedLaunchLockIds = new Set<string>();
+  private autoShieldedPaths = new Map<string, string>();
   private disabledAdapters: string[] = [];
   private opQueue: Promise<unknown> = Promise.resolve();
+  private execRunner: FirewallExecRunner;
+
+  constructor(execRunner?: FirewallExecRunner) {
+    this.execRunner =
+      execRunner ||
+      ((file, args, options) => execFileAsync(file, args, options as Record<string, unknown>));
+  }
 
   private enqueue<T>(task: () => Promise<T>): Promise<T> {
     const next = this.opQueue.then(task, task);
@@ -36,7 +61,7 @@ export class FirewallManager {
   async isWindowsAdmin(): Promise<boolean> {
     if (process.platform !== 'win32') return false;
     try {
-      await execFileAsync('net', ['session'], { windowsHide: true });
+      await this.execRunner('net', ['session'], { windowsHide: true });
       return true;
     } catch {
       return false;
@@ -61,12 +86,12 @@ export class FirewallManager {
 
     const ruleName = `${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(app.id)}`;
     try {
-      await execFileAsync(
+      await this.execRunner(
         'netsh',
         ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
         { windowsHide: true }
       ).catch(() => {});
-      await execFileAsync(
+      await this.execRunner(
         'netsh',
         [
           'advfirewall',
@@ -103,7 +128,7 @@ export class FirewallManager {
   private async unsealLaunchLockForAppUnlocked(appId: string): Promise<void> {
     if (process.platform === 'win32') {
       const ruleName = `${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(appId)}`;
-      await execFileAsync(
+      await this.execRunner(
         'netsh',
         ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
         { windowsHide: true }
@@ -156,14 +181,14 @@ export class FirewallManager {
       if (process.platform === 'win32') {
         await Promise.all(
           Array.from(idsToRemove).map((id) =>
-            execFileAsync(
+            this.execRunner(
               'netsh',
               ['advfirewall', 'firewall', 'delete', 'rule', `name=${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(id)}`],
               { windowsHide: true }
             ).catch(() => {})
           )
         );
-        await execFileAsync(
+        await this.execRunner(
           'powershell.exe',
           [
             '-NoProfile',
@@ -177,15 +202,137 @@ export class FirewallManager {
     });
   }
 
+  async sealAutoShieldApps(apps: ProtectedApp[]): Promise<FirewallResult> {
+    return this.enqueue(async () => {
+      const targets = selectAutoShieldTargets(apps);
+      if (process.platform !== 'win32') {
+        this.autoShieldedPaths.clear();
+        return {
+          ok: false,
+          active: false,
+          message: '当前系统不支持防火墙防呆锁，已使用进程拦截防呆',
+        };
+      }
+
+      const targetMap = new Map<string, ProtectedApp>();
+      for (const t of targets) {
+        targetMap.set(t.id, t);
+      }
+
+      for (const prevId of Array.from(this.autoShieldedPaths.keys())) {
+        if (!targetMap.has(prevId)) {
+          const ruleName = `${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(prevId)}`;
+          await this.execRunner(
+            'netsh',
+            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
+            { windowsHide: true }
+          ).catch(() => {});
+          this.autoShieldedPaths.delete(prevId);
+        }
+      }
+
+      if (targets.length === 0) {
+        return {
+          ok: true,
+          active: false,
+          message: '暂无可写入防火墙防呆锁的海外应用',
+        };
+      }
+
+      let failedCount = 0;
+      for (const target of targets) {
+        const exePath = target.executablePath!.trim();
+        if (this.autoShieldedPaths.get(target.id) === exePath) {
+          continue;
+        }
+        const ruleName = `${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(target.id)}`;
+        try {
+          await this.execRunner(
+            'netsh',
+            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
+            { windowsHide: true }
+          ).catch(() => {});
+          await this.execRunner(
+            'netsh',
+            [
+              'advfirewall',
+              'firewall',
+              'add',
+              'rule',
+              `name=${ruleName}`,
+              'dir=out',
+              'action=block',
+              `program=${exePath}`,
+              'enable=yes',
+            ],
+            { windowsHide: true }
+          );
+          this.autoShieldedPaths.set(target.id, exePath);
+        } catch {
+          failedCount += 1;
+          this.autoShieldedPaths.delete(target.id);
+        }
+      }
+
+      const activeCount = this.autoShieldedPaths.size;
+      if (activeCount === 0 && failedCount > 0) {
+        return {
+          ok: false,
+          active: false,
+          message: '0ms 防火墙断网防呆需要管理员权限，已自动降级为 500ms 进程拦截防呆',
+        };
+      }
+
+      return {
+        ok: activeCount > 0,
+        active: activeCount > 0,
+        message: `已为 ${activeCount} 个海外应用启用 0ms 防火墙断网防呆`,
+      };
+    });
+  }
+
+  async unsealAutoShieldApps(thorough = false): Promise<void> {
+    return this.enqueue(async () => {
+      const ids = Array.from(this.autoShieldedPaths.keys());
+      if (process.platform === 'win32') {
+        await Promise.all(
+          ids.map((id) =>
+            this.execRunner(
+              'netsh',
+              ['advfirewall', 'firewall', 'delete', 'rule', `name=${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(id)}`],
+              { windowsHide: true }
+            ).catch(() => {})
+          )
+        );
+        if (thorough) {
+          await this.execRunner(
+            'powershell.exe',
+            [
+              '-NoProfile',
+              '-Command',
+              `Get-NetFirewallRule -DisplayName '${AUTO_SHIELD_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+            ],
+            { windowsHide: true, timeout: 8000 }
+          ).catch(() => {});
+        }
+      }
+      this.autoShieldedPaths.clear();
+    });
+  }
+
+  getAutoShieldedAppIds(): string[] {
+    return Array.from(this.autoShieldedPaths.keys());
+  }
+
   async cleanupOrphanedSessionRules(): Promise<void> {
     return this.enqueue(async () => {
       if (process.platform !== 'win32') return;
-      await execFileAsync(
+      await this.execRunner(
         'powershell.exe',
         [
           '-NoProfile',
           '-Command',
-          `Get-NetFirewallRule -DisplayName '${RULE_PREFIX}*','${TRIP_RULE_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+          `Get-NetFirewallRule -DisplayName '${RULE_PREFIX}*','${TRIP_RULE_PREFIX}*','${AUTO_SHIELD_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
         ],
         { windowsHide: true, timeout: 8000 }
       ).catch(() => {});
