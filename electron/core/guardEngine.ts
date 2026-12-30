@@ -168,32 +168,42 @@ export class GuardEngine extends EventEmitter {
   private async sampleLatencyOnce() {
     if (this.heartbeatInFlight) return;
     this.heartbeatInFlight = true;
-    const start = Date.now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2200);
     let ms: number | null = null;
     let newCfIp: string | null = null;
     try {
-      const res = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
-        method: 'GET',
-        signal: controller.signal,
-        headers: { 'User-Agent': 'CleanKeeper/1.1.0' },
-      });
-      ms = Date.now() - start;
-      if (res.ok) {
-        const text = await res.text();
-        for (const line of text.split('\n')) {
-          if (line.startsWith('ip=')) {
-            const parsed = line.slice(3).trim();
-            if (parsed) newCfIp = parsed;
+      const urls = [
+        'https://www.cloudflare.com/cdn-cgi/trace',
+        'https://1.1.1.1/cdn-cgi/trace',
+      ];
+      for (const url of urls) {
+        const start = Date.now();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 2200);
+        try {
+          const res = await fetch(url, {
+            method: 'GET',
+            signal: controller.signal,
+            headers: { 'User-Agent': 'CleanKeeper/1.1.0' },
+          });
+          ms = Date.now() - start;
+          if (res.ok) {
+            const text = await res.text();
+            for (const line of text.split('\n')) {
+              if (line.startsWith('ip=')) {
+                const parsed = line.slice(3).trim();
+                if (parsed) newCfIp = parsed;
+                break;
+              }
+            }
             break;
           }
+        } catch {
+          ms = null;
+        } finally {
+          clearTimeout(timer);
         }
       }
-    } catch {
-      ms = null;
     } finally {
-      clearTimeout(timer);
       this.heartbeatInFlight = false;
     }
 
@@ -701,10 +711,9 @@ export class GuardEngine extends EventEmitter {
 
   private findPolicyViolation(report: IpInspectionReport): string | null {
     const { policy } = this.getConfig();
-    const proxyMode = policy.proxyMode || 'rule';
 
     if (!report.defaultIp) return '无法获取公网出口 IP';
-    if (proxyMode !== 'direct' && report.proxyAlive === false) {
+    if (report.proxyAlive === false) {
       return `代理端口 ${policy.proxyAddress} 不可达`;
     }
     if (policy.lockedIp.trim() && report.defaultIp !== policy.lockedIp.trim()) {
@@ -714,9 +723,7 @@ export class GuardEngine extends EventEmitter {
     if (report.countryCode && blocked.has(report.countryCode.toUpperCase())) {
       return `出口位于受限地区 (${report.countryCode})`;
     }
-    const enforceConsistentExit =
-      proxyMode === 'global' || (proxyMode !== 'rule' && policy.requireConsistentExit);
-    if (enforceConsistentExit && !report.exitConsistent) {
+    if (policy.requireConsistentExit && !report.exitConsistent) {
       return `双出口不一致：${report.defaultIp} ≠ ${report.cloudflareIp}`;
     }
     if (report.purityScore < policy.minPurityScore) {

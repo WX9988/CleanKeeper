@@ -31,7 +31,6 @@ import {
   DiscoveredApp,
   GuardStateSnapshot,
   ProtectedApp,
-  ProxyMode,
 } from '../types';
 import { AppleSwitch, StatusPill, maskIp } from '../components/Primitives';
 import { ScoreGauge } from '../components/ScoreGauge';
@@ -75,24 +74,6 @@ interface DefenseCardItem {
   actionButton?: { label: string; onClick: () => void };
   secondaryActionButton?: { label: string; onClick: () => void };
 }
-
-const PROXY_MODE_OPTIONS: Array<{ id: ProxyMode; label: string; tip: string }> = [
-  {
-    id: 'rule',
-    label: '规则模式',
-    tip: '默认推荐：锚定海外代理出口守护 AI 软件，国内应用与常规分流直连放行、绝不误报或误熔断',
-  },
-  {
-    id: 'global',
-    label: '全局模式',
-    tip: '最严防封：要求常规出口与海外出口完全一致，任何分流不一致都会降分提醒并在守护时熔断',
-  },
-  {
-    id: 'direct',
-    label: '直连模式',
-    tip: '海外本地或软路由透明代理：跳过本地代理端口检测，仍保留禁区、IP 漂移与纯净度底线防护',
-  },
-];
 
 const OVERSEAS_PUBLISHERS_RE =
   /(microsoft|google|apple|adobe|nvidia|intel|amd|vmware|oracle|jetbrains|github|openai|anthropic|claude|cursor|telegram|discord|slack|zoom|notion|figma|spotify|steam|epic|blender|python|node\.?js|git\b|docker|vscode|visual studio|office|msedge|edge|chrome|firefox|opera|brave|clash|flclash|v2ray|sing-box|orca|gemini|grok|chatgpt|comfyui|wallpaper engine|7-zip|media player|k-lite|hp |fujifilm|antigravity)/i;
@@ -578,16 +559,9 @@ export default function OverviewPage({
   };
 
   const lockedIp = config.policy.lockedIp.trim();
-  const proxyMode: ProxyMode = config.policy.proxyMode || 'rule';
-  const proxyModeLabel =
-    proxyMode === 'global'
-      ? '全局模式'
-      : proxyMode === 'direct'
-      ? '直连模式'
-      : '规则模式';
-  const isRuleSplit =
-    proxyMode === 'rule' &&
-    Boolean(report?.directIp && report?.cloudflareIp && report.directIp !== report.cloudflareIp);
+  const isRuleSplit = Boolean(
+    report?.directIp && report?.cloudflareIp && report.directIp !== report.cloudflareIp
+  );
   const ipDrifted = Boolean(lockedIp && report?.defaultIp && lockedIp !== report.defaultIp);
   const blockedCount = config.policy.blockedCountries.length;
   const tripActionLabel =
@@ -596,18 +570,6 @@ export default function OverviewPage({
       : config.policy.tripAction === 'disable_network'
       ? '整机网络隔离'
       : '仅断应用网 (推荐)';
-
-  const handleSwitchProxyMode = (nextMode: ProxyMode) => {
-    if (nextMode === proxyMode) return;
-    void onUpdateConfig({
-      ...config,
-      policy: {
-        ...config.policy,
-        proxyMode: nextMode,
-        requireConsistentExit: nextMode === 'global',
-      },
-    });
-  };
 
   const enabledAppsCount = config.apps.filter((a) => a.region !== 'domestic' && a.enabled).length;
   const runningGuardedCount = state.activeProcesses.length;
@@ -625,10 +587,7 @@ export default function OverviewPage({
     {
       key: 'region',
       title: '出口禁区隔离',
-      tip:
-        proxyMode === 'rule'
-          ? '规则模式下仅核验海外守护出口是否落入禁区，国内应用直连不受影响'
-          : '核验当前出口国家是否落入受限地区，命中禁区立即熔断',
+      tip: '核验海外守护出口国家是否落入受限地区，命中禁区立即熔断，国内应用直连不受影响',
       icon: <Globe2 className="h-3.5 w-3.5" />,
       iconBg: 'bg-[#ECFDF3] text-[#34A853] dark:bg-[#163322]',
       tone: report?.isBlockedRegion ? 'red' : 'green',
@@ -636,27 +595,16 @@ export default function OverviewPage({
       value: report?.countryCode
         ? `${report.countryCode} · ${report.isBlockedRegion ? '受限地区' : '非禁区'}`
         : '检测中',
-      sub:
-        proxyMode === 'rule'
-          ? `仅守海外 · 拦截 ${blockedCount} 禁区`
-          : `拦截 ${blockedCount} 个受限地区`,
+      sub: `仅守海外 · 拦截 ${blockedCount} 禁区`,
       adviceLevel: report?.isBlockedRegion ? 'action' : 'ok',
       adviceTitle: report?.isBlockedRegion
         ? '建议立即调整：当前出口位于平台受限地区'
-        : proxyMode === 'rule'
-        ? '无需调整：海外守护出口合规，国内应用直连不受影响'
-        : '无需调整：出口国家属于安全支持地区',
+        : '无需调整：海外守护出口合规，国内应用直连不受影响',
       explanation:
-        proxyMode === 'rule'
-          ? '规则模式下，CleanKeeper 锚定海外代理出口守护 Claude / OpenAI 等海外 AI 应用；微信、飞书等国内应用按代理规则直连国内线路，完全不受影响、不会误触发熔断。'
-          : 'Claude / OpenAI 等海外 AI 服务会对中国大陆、港澳及部分受制裁地区的出口直接封号或拦截。一旦 CleanKeeper 监测到出口落入禁区，将在毫秒级切断受保护应用连接。',
+        'CleanKeeper 自动锚定海外代理出口守护 Claude / OpenAI 等海外 AI 应用；微信、飞书等国内应用按正常线路直连，完全不受影响、不会误触发熔断。',
       facts: [
         {
-          label: '当前代理模式',
-          value: proxyMode === 'rule' ? '规则模式（仅守护海外出口）' : proxyModeLabel,
-        },
-        {
-          label: proxyMode === 'rule' ? '海外守护地区' : '当前出口地区',
+          label: '海外守护地区',
           value: report?.countryName ? `${report.countryName} (${report.countryCode})` : '检测中',
         },
         { label: '受限拦截列表', value: config.policy.blockedCountries.join(', ') },
@@ -664,9 +612,7 @@ export default function OverviewPage({
       steps: report?.isBlockedRegion
         ? [
             '在代理客户端（如 Clash Verge）切换至美国、日本、新加坡或欧洲节点。',
-            proxyMode === 'rule'
-              ? '确认海外节点在线且代理规则正常分流海外流量后，点击「体检」复核。'
-              : '确认代理模式已设为「全局」或「虚拟网卡 (TUN)」模式后，点击「体检」复核。',
+            '确认海外节点在线且代理正常接管海外流量后，点击「体检」复核。',
           ]
         : undefined,
     },
@@ -676,121 +622,54 @@ export default function OverviewPage({
       tip: '绑定当前出口 IP 为基准，防止节点静默切换触发风控',
       icon: <Lock className="h-3.5 w-3.5" />,
       iconBg: 'bg-[#EEF4FF] text-[#4285F4] dark:bg-[#1c283d]',
-      tone: ipDrifted
-        ? 'red'
-        : lockedIp
-        ? 'green'
-        : proxyMode === 'global'
-        ? 'blue'
-        : 'green',
-      badge: ipDrifted
-        ? '已漂移'
-        : lockedIp
-        ? '已锁定'
-        : proxyMode === 'global'
-        ? '待锁定'
-        : '已放开',
+      tone: ipDrifted ? 'red' : 'green',
+      badge: ipDrifted ? '已漂移' : lockedIp ? '已锁定' : '已放开',
       value: ipDrifted
         ? `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前`
         : lockedIp
         ? maskIp(lockedIp, hideIp)
-        : proxyMode === 'global'
-        ? '未设置锁定'
         : '自由切换节点',
       sub: ipDrifted
         ? `当前 ${maskIp(report?.defaultIp, hideIp)} · 点击更新或处理`
         : !lockedIp
-        ? proxyMode === 'global'
-          ? '全局模式建议锁定纯净 IP'
-          : proxyMode === 'direct'
-          ? '直连模式可放开 · 可按需锁定'
-          : '规则模式可放开 · 可按需锁定'
-        : proxyMode === 'rule'
-        ? isRuleSplit
-          ? '规则分流 · 海外出口锚定'
-          : '海外出口锚定 · 防节点漂移'
-        : proxyMode === 'direct'
-        ? config.policy.requireConsistentExit && report?.exitConsistent === false
-          ? '双出口分流不同'
-          : '直连出口锚定'
-        : report?.exitConsistent === false
-        ? '双出口分流不同'
-        : '双出口核验一致',
-      adviceLevel: ipDrifted
-        ? 'action'
-        : lockedIp
-        ? 'ok'
-        : proxyMode === 'global'
-        ? 'optional'
-        : 'ok',
+        ? '可按需锁定固定节点'
+        : isRuleSplit
+        ? '规则分流 · 海外出口锚定'
+        : '海外出口锚定 · 防节点漂移',
+      adviceLevel: ipDrifted ? 'action' : 'ok',
       adviceTitle: ipDrifted
         ? `出口已变化：旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report?.defaultIp, hideIp)}`
         : lockedIp
         ? '无需调整：出口 IP 稳定，未发生漂移'
-        : proxyMode === 'global'
-        ? '可选优化：全局模式建议锁定当前纯净海外出口以防静默切节点'
         : '无需调整：已放开 IP 锁定，支持自由切换节点',
       explanation: ipDrifted
-        ? proxyMode === 'global'
-          ? '检测到当前实际出口与历史锁定的 IP 不一致。全局模式下暂不建议放开 IP 锁定，如已主动切换至新节点，请点击下方「更新锁定为当前 IP」；若当前处于熔断状态将同步自动安全解除。'
-          : '检测到当前实际出口与历史锁定的 IP 不一致。如已主动更换节点，可点击「更新锁定为当前 IP」；若希望自由切节点，也可点击「放开 IP 锁定（规则模式允许）」，系统会自动同步解除熔断。'
+        ? '检测到当前实际出口与历史锁定的 IP 不一致。如已主动更换节点，可点击「更新锁定为当前 IP」；若希望自由切节点，也可点击「放开 IP 锁定」，系统会自动同步解除熔断。'
         : !lockedIp
-        ? proxyMode === 'global'
-          ? '全局模式建议锁定当前纯净海外出口，防止机场自动测速切线路或静默跳转触发账号风控。'
-          : '规则模式下默认允许放开 IP 锁定，仅守护禁区隔离与纯净度；若想防止机场自动跳节点，可随时点「一键锁定当前 IP」。'
-        : proxyMode === 'rule'
-        ? '规则模式下，CleanKeeper 锚定海外代理出口作为守护与锁定基准；常规/国内分流出口直连放行，不会触发 IP 漂移或双出口不一致告警。'
-        : '频繁变动出口 IP（尤其机场自动测速切线路）极易触发账号风控。锁定固定节点 IP 后，一旦发生静默跳转，系统会自动触发保护。',
-      facts:
-        proxyMode === 'rule'
-          ? [
-              { label: '海外守护出口', value: maskIp(report?.defaultIp, hideIp) },
-              {
-                label: '常规/国内分流出口',
-                value:
-                  report?.directIp && report.directIp !== report.defaultIp
-                    ? `${maskIp(report.directIp, hideIp)}（直连放行，不触发熔断）`
-                    : report?.directIp
-                    ? `${maskIp(report.directIp, hideIp)}（与海外一致）`
-                    : '检测中',
-              },
-              {
-                label: '当前锁定基准',
-                value: lockedIp ? maskIp(lockedIp, hideIp) : '未锁定（已放开）',
-              },
-            ]
-          : [
-              { label: '当前实际出口', value: maskIp(report?.defaultIp, hideIp) },
-              {
-                label: '当前锁定基准',
-                value: lockedIp
-                  ? maskIp(lockedIp, hideIp)
-                  : proxyMode === 'global'
-                  ? '未锁定'
-                  : '未锁定（已放开）',
-              },
-              {
-                label: 'Cloudflare 出口',
-                value:
-                  report?.exitConsistent === false
-                    ? `${maskIp(report?.cloudflareIp, hideIp)} (不一致)`
-                    : '一致',
-              },
-            ],
+        ? '默认放开 IP 锁定，仅守护禁区隔离与纯净度；若想防止机场自动跳节点，可随时点「一键锁定当前 IP」。'
+        : 'CleanKeeper 锚定海外代理出口作为守护与锁定基准；国内分流出口直连放行，不会触发 IP 漂移或双出口不一致告警。',
+      facts: [
+        { label: '海外守护出口', value: maskIp(report?.defaultIp, hideIp) },
+        {
+          label: '常规/国内分流出口',
+          value:
+            report?.directIp && report.directIp !== report.defaultIp
+              ? `${maskIp(report.directIp, hideIp)}（直连放行，不触发熔断）`
+              : report?.directIp
+              ? `${maskIp(report.directIp, hideIp)}（与海外一致）`
+              : '检测中',
+        },
+        {
+          label: '当前锁定基准',
+          value: lockedIp ? maskIp(lockedIp, hideIp) : '未锁定（已放开）',
+        },
+      ],
       steps: ipDrifted
-        ? proxyMode === 'global'
-          ? [
-              '检查代理客户端是否开启了「自动选择 / 故障转移」导致节点跳变。',
-              '全局模式下暂不建议放开 IP 锁定，如已主动切换至新节点，请点击下方「更新锁定为当前 IP」。',
-            ]
-          : [
-              '如果你是主动更换了新节点，点击下方「更新锁定为当前 IP」即可更新锁并自动安全解除熔断。',
-              '如果平时需要频繁切节点，可点击「放开 IP 锁定（规则模式允许）」放开锁定并自动解除熔断。',
-            ]
+        ? [
+            '如果你是主动更换了新节点，点击下方「更新锁定为当前 IP」即可更新锁并自动安全解除熔断。',
+            '如果平时需要频繁切节点，可点击「放开 IP 锁定」放开锁定并自动解除熔断。',
+          ]
         : lockedIp
         ? ['若你准备手动切换代理节点，可先点击下方按钮解除 IP 锁定，换好后再重新锁定。']
-        : proxyMode === 'global'
-        ? ['确认当前节点稳定干净后，点击下方按钮一键锁定为基准 IP。']
         : ['当前允许自由切换节点；如需锁定固定节点防自动跳转，可随时点击下方按钮一键锁定。'],
       actionButton:
         report?.defaultIp
@@ -818,92 +697,52 @@ export default function OverviewPage({
                 },
               }
           : undefined,
-      secondaryActionButton:
-        ipDrifted && proxyMode !== 'global'
-          ? {
-              label:
-                proxyMode === 'direct'
-                  ? '放开 IP 锁定（直连模式允许）'
-                  : '放开 IP 锁定（规则模式允许）',
-              onClick: () => {
-                onClearLockedIpAndUnlock();
-                setSelectedDefenseKey(null);
-              },
-            }
-          : undefined,
+      secondaryActionButton: ipDrifted
+        ? {
+            label: '放开 IP 锁定',
+            onClick: () => {
+              onClearLockedIpAndUnlock();
+              setSelectedDefenseKey(null);
+            },
+          }
+        : undefined,
     },
     {
       key: 'tunnel',
       title: '零直连隧道',
-      tip:
-        proxyMode === 'direct'
-          ? '直连模式下自动跳过本地代理端口检测，适用于海外本地网络或软路由透明代理'
-          : '监测虚拟网卡 TUN 或本地代理端口在线状态，防止掉线回落直连',
+      tip: '监测虚拟网卡 TUN 或本地代理端口在线状态，防止掉线回落直连',
       icon: <Network className="h-3.5 w-3.5" />,
       iconBg: 'bg-[#ECFEFF] text-[#0891B2] dark:bg-[#123138]',
-      tone:
-        proxyMode === 'direct'
-          ? 'green'
-          : report?.proxyAlive === false
-          ? 'red'
-          : tunOrProxyOk
-          ? 'green'
-          : 'amber',
+      tone: report?.proxyAlive === false ? 'red' : tunOrProxyOk ? 'green' : 'amber',
       badge:
-        proxyMode === 'direct'
-          ? '直连 / 透明网关'
-          : report?.proxyAlive === false
+        report?.proxyAlive === false
           ? '已断开'
           : report?.proxyAlive === true
           ? '端口在线'
           : report?.tunActive
           ? 'TUN 接管'
           : '常规路由',
-      value:
-        proxyMode === 'direct'
-          ? '无需本地代理端口'
-          : config.policy.proxyAddress || (report?.tunActive ? '虚拟网卡隧道' : '系统路由'),
-      sub: proxyMode === 'direct' ? '已跳过本地端口检测' : 'Fail-Closed 零回落',
+      value: config.policy.proxyAddress || (report?.tunActive ? '虚拟网卡隧道' : '系统路由'),
+      sub: 'Fail-Closed 零回落',
       adviceLevel:
-        proxyMode === 'direct'
-          ? 'ok'
-          : report?.proxyAlive === false
-          ? 'action'
-          : tunOrProxyOk
-          ? 'ok'
-          : 'optional',
+        report?.proxyAlive === false ? 'action' : tunOrProxyOk ? 'ok' : 'optional',
       adviceTitle:
-        proxyMode === 'direct'
-          ? '无需调整：当前为直连模式（海外本地 / 软路由透明代理）'
-          : report?.proxyAlive === false
+        report?.proxyAlive === false
           ? '建议立即调整：本地代理端口已断开'
           : tunOrProxyOk
           ? '无需调整：流量已由代理隧道安全接管'
           : '建议优化：未检测到虚拟网卡 TUN 或代理端口监听',
       explanation:
-        proxyMode === 'direct'
-          ? '直连模式下 CleanKeeper 自动跳过本地代理端口探活，直接通过海外本地网络或软路由透明网关运行；同时继续严格保留禁区拦截、出口 IP 漂移、IPv6 泄露与纯净度底线防护。'
-          : '仅依靠系统代理设置容易被命令行工具或底层库绕过直连。开启虚拟网卡（TUN）模式或绑定代理端口探活，才能保证代理一停、业务立断。',
-      facts:
-        proxyMode === 'direct'
-          ? [
-              { label: '当前代理模式', value: '直连模式（跳过本地端口探测）' },
-              {
-                label: '虚拟网卡 (TUN)',
-                value: report?.tunActive ? '检测到虚拟网卡' : '未启用（直连模式无需）',
-              },
-            ]
-          : [
-              { label: '虚拟网卡 (TUN)', value: report?.tunActive ? '已检测到 TUN 接管' : '未检测到' },
-              {
-                label: '监听代理端口',
-                value: config.policy.proxyAddress || '未指定（按 TUN 自动接管）',
-              },
-            ],
+        '仅依靠系统代理设置容易被命令行工具或底层库绕过直连。开启虚拟网卡（TUN）模式或绑定代理端口探活，才能保证代理一停、业务立断。',
+      facts: [
+        { label: '虚拟网卡 (TUN)', value: report?.tunActive ? '已检测到 TUN 接管' : '未检测到' },
+        {
+          label: '监听代理端口',
+          value: config.policy.proxyAddress || '未指定（按 TUN 自动接管）',
+        },
+      ],
       steps:
-        proxyMode === 'direct'
-          ? undefined
-          : report?.proxyAlive === false
+        report?.proxyAlive === false
           ? ['请检查 Clash / v2ray 等代理客户端是否崩溃或退出，重启后点击「体检」。']
           : !tunOrProxyOk
           ? [
@@ -911,16 +750,15 @@ export default function OverviewPage({
               '或在「软件设置」填入本地代理端口（如 127.0.0.1:7897），实现 1.5 秒端口掉线熔断。',
             ]
           : undefined,
-      actionButton:
-        proxyMode !== 'direct' && !tunOrProxyOk
-          ? {
-              label: '前往配置代理端口',
-              onClick: () => {
-                setSelectedDefenseKey(null);
-                onOpenSettings();
-              },
-            }
-          : undefined,
+      actionButton: !tunOrProxyOk
+        ? {
+            label: '前往配置代理端口',
+            onClick: () => {
+              setSelectedDefenseKey(null);
+              onOpenSettings();
+            },
+          }
+        : undefined,
     },
     {
       key: 'nic-watch',
@@ -1187,39 +1025,11 @@ export default function OverviewPage({
             </div>
           </div>
 
-          <div className="flex flex-col items-end gap-2.5">
-            <div className="inline-flex rounded-xl bg-neutral-200/70 p-0.5 dark:bg-[#161618]">
-              {PROXY_MODE_OPTIONS.map((opt, idx) => (
-                <HoverTip
-                  key={opt.id}
-                  text={opt.tip}
-                  align={idx === PROXY_MODE_OPTIONS.length - 1 ? 'right' : 'center'}
-                >
-                  <button
-                    type="button"
-                    disabled={checking}
-                    onClick={() => handleSwitchProxyMode(opt.id)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-70 ${
-                      proxyMode === opt.id
-                        ? 'bg-white text-neutral-900 shadow-sm dark:bg-[#2C2C2E] dark:text-white'
-                        : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                </HoverTip>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
               {report?.defaultIp && ipDrifted ? (
                 <>
                   <HoverTip
-                    text={
-                      proxyMode === 'global'
-                        ? `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report.defaultIp, hideIp)}，主动换节点请点击更新锁为当前节点`
-                        : `旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report.defaultIp, hideIp)}，点击更新锁为当前节点`
-                    }
+                    text={`旧锁 ${maskIp(lockedIp, hideIp)} ≠ 当前 ${maskIp(report.defaultIp, hideIp)}，点击更新锁为当前节点`}
                   >
                     <button
                       disabled={unlocking}
@@ -1231,18 +1041,16 @@ export default function OverviewPage({
                     </button>
                   </HoverTip>
 
-                  {proxyMode !== 'global' && (
-                    <HoverTip text="清空旧的 IP 锁定允许自由切换节点；若当前因漂移熔断将自动安全解除">
-                      <button
-                        disabled={unlocking}
-                        onClick={onClearLockedIpAndUnlock}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3.5 py-2 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-200 dark:hover:bg-[#3A3A3C]"
-                      >
-                        <Unlock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
-                        放开不锁
-                      </button>
-                    </HoverTip>
-                  )}
+                  <HoverTip text="清空旧的 IP 锁定允许自由切换节点；若当前因漂移熔断将自动安全解除">
+                    <button
+                      disabled={unlocking}
+                      onClick={onClearLockedIpAndUnlock}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-[#FBFBFD] px-3.5 py-2 text-[13px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-60 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-200 dark:hover:bg-[#3A3A3C]"
+                    >
+                      <Unlock className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-300" />
+                      放开不锁
+                    </button>
+                  </HoverTip>
                 </>
               ) : report?.defaultIp ? (
                 <HoverTip
@@ -1280,7 +1088,6 @@ export default function OverviewPage({
                   {checking ? '体检中' : '体检'}
                 </button>
               </HoverTip>
-            </div>
           </div>
         </div>
 
