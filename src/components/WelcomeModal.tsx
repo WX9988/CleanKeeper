@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -20,7 +20,7 @@ interface Props {
   remoteConfig?: RemoteAppConfig | null;
 }
 
-const TOTAL_SECONDS = 10;
+const TOTAL_SECONDS = 5;
 
 const QUICK_STEPS = [
   {
@@ -73,20 +73,21 @@ const GUIDE_SECTIONS = [
 export default function WelcomeModal({ onClose, initialView = 'intro', remoteConfig }: Props) {
   const [view, setView] = useState<'intro' | 'guide' | 'qr'>(initialView);
   const [secondsLeft, setSecondsLeft] = useState(TOTAL_SECONDS);
-  const [paused, setPaused] = useState(initialView !== 'intro');
   const countdownEnabled = initialView === 'intro';
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!countdownEnabled || view !== 'intro' || paused) return;
+    if (!countdownEnabled || view !== 'intro') return;
     if (secondsLeft <= 0) {
-      onClose();
+      onCloseRef.current();
       return;
     }
     const timer = setTimeout(() => {
       setSecondsLeft((s) => s - 1);
     }, 1000);
     return () => clearTimeout(timer);
-  }, [secondsLeft, view, paused, onClose, countdownEnabled]);
+  }, [secondsLeft, view, countdownEnabled]);
 
   const progressPct = Math.max(0, Math.min(100, (secondsLeft / TOTAL_SECONDS) * 100));
 
@@ -97,10 +98,6 @@ export default function WelcomeModal({ onClose, initialView = 'intro', remoteCon
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => {
-          if (countdownEnabled && view === 'intro') setPaused(false);
-        }}
         className="relative w-full max-w-[510px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
       >
         {countdownEnabled && view === 'intro' && (
@@ -207,7 +204,7 @@ export default function WelcomeModal({ onClose, initialView = 'intro', remoteCon
               >
                 <span>进入软件</span>
                 <span className="ml-1.5 font-mono text-[11px] opacity-85">
-                  {paused ? '已暂停' : `${secondsLeft}s`}
+                  {secondsLeft}s
                 </span>
               </button>
             </div>

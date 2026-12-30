@@ -59,14 +59,18 @@ export class GuardEngine extends EventEmitter {
   private fastWatchTimer: NodeJS.Timeout | null = null;
   private procTimer: NodeJS.Timeout | null = null;
   private waitingProxyTimer: NodeJS.Timeout | null = null;
+  private trippedRecoveryTimer: NodeJS.Timeout | null = null;
   private autoShieldWatchdogTimer: NodeJS.Timeout | null = null;
   private idleLockTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private liveInspectTimer: NodeJS.Timeout | null = null;
   private notifiedLockedPids = new Set<string>();
   private autoShieldNotifiedPids = new Set<string>();
+  private autoShieldAppToastAt = new Map<string, number>();
   private autoShieldInFlight = false;
   private autoShieldActive = false;
+  private manualEmergencyTrip = false;
+  private lastHeartbeatWasOffline = false;
   private isAdminPrivileged = false;
   private adminChecked = false;
   private baselineIfaceFingerprint = '';
@@ -178,19 +182,37 @@ export class GuardEngine extends EventEmitter {
         }
       }
 
+      const now = Date.now();
+      const shouldNotifyApp = (appId: string) => {
+        const last = this.autoShieldAppToastAt.get(appId) || 0;
+        if (now - last < 60_000) return false;
+        this.autoShieldAppToastAt.set(appId, now);
+        return true;
+      };
+
       if (unshieldedFresh.length > 0) {
         await this.terminateProcessesFn(unshieldedFresh);
-        const appNames = Array.from(new Set(unshieldedFresh.map((m) => m.appName))).join('、');
-        const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
-        this.pushEvent('warn', msg);
-        this.emit('auto-shield-blocked', msg);
+        const toastApps = Array.from(
+          new Map(unshieldedFresh.map((m) => [m.appId, m.appName])).entries()
+        ).filter(([appId]) => shouldNotifyApp(appId));
+        if (toastApps.length > 0) {
+          const appNames = toastApps.map(([, name]) => name).join('、');
+          const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
+          this.pushEvent('warn', msg);
+          this.emit('auto-shield-blocked', msg);
+        }
       }
 
       if (shieldedFresh.length > 0) {
-        const appNames = Array.from(new Set(shieldedFresh.map((m) => m.appName))).join('、');
-        const msg = `暂未开启代理，${appNames} 已被 0ms 防火墙断网防呆拦截，请先开启代理后再使用`;
-        this.pushEvent('warn', msg);
-        this.emit('auto-shield-blocked', msg);
+        const toastApps = Array.from(
+          new Map(shieldedFresh.map((m) => [m.appId, m.appName])).entries()
+        ).filter(([appId]) => shouldNotifyApp(appId));
+        if (toastApps.length > 0) {
+          const appNames = toastApps.map(([, name]) => name).join('、');
+          const msg = `暂未开启代理，${appNames} 已被 0ms 防火墙断网防呆拦截，请先开启代理后再使用`;
+          this.pushEvent('warn', msg);
+          this.emit('auto-shield-blocked', msg);
+        }
       }
     } finally {
       this.autoShieldInFlight = false;
@@ -222,6 +244,7 @@ export class GuardEngine extends EventEmitter {
     } else {
       this.stopAutoShieldWatchdog();
       this.autoShieldNotifiedPids.clear();
+      this.autoShieldAppToastAt.clear();
       const hadShield =
         this.autoShieldActive || this.firewall.getAutoShieldedAppIds().length > 0;
       if (hadShield) {
@@ -244,6 +267,28 @@ export class GuardEngine extends EventEmitter {
     if (this.waitingProxyTimer) {
       clearInterval(this.waitingProxyTimer);
       this.waitingProxyTimer = null;
+    }
+  }
+
+  private startTrippedRecoveryTimer() {
+    if (this.trippedRecoveryTimer) return;
+    this.trippedRecoveryTimer = setInterval(() => {
+      if (
+        this.status !== 'tripped' ||
+        this.manualEmergencyTrip ||
+        this.firewall.hasDisabledAdapters() ||
+        this.inspectionInFlight
+      ) {
+        return;
+      }
+      void this.inspectNow(true, { silent: true });
+    }, 4000);
+  }
+
+  private stopTrippedRecoveryTimer() {
+    if (this.trippedRecoveryTimer) {
+      clearInterval(this.trippedRecoveryTimer);
+      this.trippedRecoveryTimer = null;
     }
   }
 
@@ -426,6 +471,8 @@ export class GuardEngine extends EventEmitter {
     this.emit('state', this.getSnapshot());
 
     if (newCfIp) {
+      const recoveredFromOffline = this.lastHeartbeatWasOffline;
+      this.lastHeartbeatWasOffline = false;
       const prevHeartbeatIp = this.lastHeartbeatCfIp;
       const reportCfIp = this.lastReport?.cloudflareIp || null;
       const heartbeatChanged = Boolean(prevHeartbeatIp && newCfIp !== prevHeartbeatIp);
@@ -433,20 +480,31 @@ export class GuardEngine extends EventEmitter {
       const proxyJustAppeared = Boolean(
         !reportCfIp && this.lastReport?.detectedProxyState === 'no_proxy'
       );
+      const needsTrippedRecoveryCheck =
+        this.status === 'tripped' && !this.manualEmergencyTrip && !this.firewall.hasDisabledAdapters();
       this.lastHeartbeatCfIp = newCfIp;
 
-      if (heartbeatChanged || differsFromReport || proxyJustAppeared) {
+      if (
+        heartbeatChanged ||
+        differsFromReport ||
+        proxyJustAppeared ||
+        recoveredFromOffline ||
+        needsTrippedRecoveryCheck
+      ) {
         const now = Date.now();
         const samePending = this.inspectionInFlight && this.lastHeartbeatTriggerIp === newCfIp;
         const cooledDown =
           this.lastHeartbeatTriggerIp === newCfIp &&
-          now - this.lastHeartbeatTriggerAt < (heartbeatChanged ? 2000 : 10_000);
+          now - this.lastHeartbeatTriggerAt <
+            (heartbeatChanged || recoveredFromOffline ? 1500 : 4000);
         if (!samePending && !cooledDown) {
           this.lastHeartbeatTriggerIp = newCfIp;
           this.lastHeartbeatTriggerAt = now;
           void this.inspectNow(true, { silent: this.status !== 'watching' });
         }
       }
+    } else {
+      this.lastHeartbeatWasOffline = true;
     }
   }
 
@@ -528,7 +586,18 @@ export class GuardEngine extends EventEmitter {
           (report.detectedProxyState === 'rule' || report.detectedProxyState === 'global') &&
           !this.findPolicyViolation(report)
         ) {
-          await this.enterWatchingWithReport(report, true);
+          await this.enterWatchingWithReport(report, 'waiting_proxy');
+          return report;
+        }
+        await this.syncAutoShield();
+      } else if (this.status === 'tripped') {
+        if (
+          !this.manualEmergencyTrip &&
+          !this.firewall.hasDisabledAdapters() &&
+          (report.detectedProxyState === 'rule' || report.detectedProxyState === 'global') &&
+          !this.findPolicyViolation(report)
+        ) {
+          await this.enterWatchingWithReport(report, 'tripped');
           return report;
         }
         await this.syncAutoShield();
@@ -556,14 +625,19 @@ export class GuardEngine extends EventEmitter {
 
   private async enterWatchingWithReport(
     report: IpInspectionReport,
-    fromWaitingProxy = false
+    autoSource: false | 'waiting_proxy' | 'tripped' = false
   ): Promise<GuardStateSnapshot> {
     const cfg = this.getConfig();
     this.stopTimers();
     this.stopAutoShieldWatchdog();
     this.autoShieldNotifiedPids.clear();
+    this.autoShieldAppToastAt.clear();
     this.autoShieldActive = false;
+    this.manualEmergencyTrip = false;
 
+    if (this.firewall.isActive()) {
+      await this.firewall.disableHardLock();
+    }
     await this.firewall.unsealAutoShieldApps(false);
     await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
 
@@ -577,7 +651,11 @@ export class GuardEngine extends EventEmitter {
     this.startedAt = new Date().toISOString();
     this.lastTripReason = null;
 
-    if (fromWaitingProxy) {
+    if (autoSource === 'tripped') {
+      const readyMsg = '代理网络已恢复纯净，CleanKeeper 已自动解除熔断并继续护航';
+      this.pushEvent('success', readyMsg);
+      this.emit('proxy-ready', readyMsg);
+    } else if (autoSource === 'waiting_proxy') {
       const readyMsg = '代理已就绪，CleanKeeper 已自动开始护航';
       this.pushEvent('success', readyMsg);
       this.emit('proxy-ready', readyMsg);
@@ -633,12 +711,14 @@ export class GuardEngine extends EventEmitter {
     const violation = this.findPolicyViolation(report);
     if (violation) {
       this.status = 'tripped';
+      this.manualEmergencyTrip = false;
       this.startedAt = null;
       this.lastTripReason = `启动前体检未通过：${violation}`;
       this.pushEvent('danger', this.lastTripReason);
       await this.firewall.sealAllLaunchLocks(cfg.apps);
       await this.executeKillSwitch(this.lastTripReason);
       await this.syncAutoShield();
+      this.startTrippedRecoveryTimer();
       this.emit('state', this.getSnapshot());
       return this.getSnapshot();
     }
@@ -941,6 +1021,7 @@ export class GuardEngine extends EventEmitter {
   async emergencyKillNow(reason = '手动触发紧急熔断'): Promise<GuardStateSnapshot> {
     this.stopTimers();
     this.status = 'tripped';
+    this.manualEmergencyTrip = true;
     this.startedAt = null;
     this.lastTripReason = reason;
     await this.executeKillSwitch(reason);
@@ -953,6 +1034,7 @@ export class GuardEngine extends EventEmitter {
     if (this.fastWatchTimer) clearInterval(this.fastWatchTimer);
     if (this.procTimer) clearInterval(this.procTimer);
     this.stopWaitingProxyTimer();
+    this.stopTrippedRecoveryTimer();
     this.ipTimer = null;
     this.fastWatchTimer = null;
     this.procTimer = null;
@@ -1014,12 +1096,14 @@ export class GuardEngine extends EventEmitter {
     if (this.status === 'tripped') return;
     this.stopTimers();
     this.status = 'tripped';
+    this.manualEmergencyTrip = false;
     this.startedAt = null;
     this.lastTripReason = reason;
     this.pushEvent('danger', `触发熔断：${reason}`);
     await this.firewall.sealAllLaunchLocks(this.getConfig().apps);
     await this.executeKillSwitch(reason);
     await this.syncAutoShield();
+    this.startTrippedRecoveryTimer();
     this.emit('tripped', reason);
     this.emit('state', this.getSnapshot());
   }
