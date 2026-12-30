@@ -14,7 +14,13 @@ import {
   ResetTripResult,
   SafeLaunchResult,
 } from '../types';
-import { checkProxyPortAlive, runIpInspection } from './ipInspector';
+import {
+  checkProxyPortAlive,
+  hasActiveTunInterface,
+  resolveSystemProxyRoute,
+  runIpInspection,
+  runtimeFetch,
+} from './ipInspector';
 import { findProtectedProcesses, terminateProcessMatches } from '../platform/processManager';
 import { FirewallManager } from '../platform/firewallManager';
 
@@ -74,6 +80,8 @@ export class GuardEngine extends EventEmitter {
   private isAdminPrivileged = false;
   private adminChecked = false;
   private baselineIfaceFingerprint = '';
+  private baselineProxyRoute = '';
+  private lastObservedProxyRoute = '';
   private inspectionInFlight = false;
   private inspectionSeq = 0;
   private heartbeatInFlight = false;
@@ -424,7 +432,7 @@ export class GuardEngine extends EventEmitter {
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 2200);
         try {
-          const res = await fetch(url, {
+          const res = await runtimeFetch(url, {
             method: 'GET',
             signal: controller.signal,
             headers: { 'User-Agent': 'CleanKeeper/1.1.0' },
@@ -458,6 +466,12 @@ export class GuardEngine extends EventEmitter {
     this.latencyHistory = [...this.latencyHistory.slice(-29), sample];
     this.emit('state', this.getSnapshot());
 
+    const currentProxyRoute = await resolveSystemProxyRoute();
+    const proxyRouteChanged = Boolean(
+      this.lastObservedProxyRoute && currentProxyRoute !== this.lastObservedProxyRoute
+    );
+    this.lastObservedProxyRoute = currentProxyRoute;
+
     if (newCfIp) {
       const recoveredFromOffline = this.lastHeartbeatWasOffline;
       this.lastHeartbeatWasOffline = false;
@@ -477,6 +491,7 @@ export class GuardEngine extends EventEmitter {
         differsFromReport ||
         proxyJustAppeared ||
         recoveredFromOffline ||
+        proxyRouteChanged ||
         needsTrippedRecoveryCheck
       ) {
         const now = Date.now();
@@ -484,7 +499,7 @@ export class GuardEngine extends EventEmitter {
         const cooledDown =
           this.lastHeartbeatTriggerIp === newCfIp &&
           now - this.lastHeartbeatTriggerAt <
-            (heartbeatChanged || recoveredFromOffline ? 1500 : 4000);
+            (heartbeatChanged || recoveredFromOffline || proxyRouteChanged ? 1200 : 4000);
         if (!samePending && !cooledDown) {
           this.lastHeartbeatTriggerIp = newCfIp;
           this.lastHeartbeatTriggerAt = now;
@@ -493,6 +508,9 @@ export class GuardEngine extends EventEmitter {
       }
     } else {
       this.lastHeartbeatWasOffline = true;
+      if (proxyRouteChanged && !this.inspectionInFlight) {
+        void this.inspectNow(true, { silent: this.status !== 'watching' });
+      }
     }
   }
 
@@ -635,6 +653,8 @@ export class GuardEngine extends EventEmitter {
     }
 
     this.baselineIfaceFingerprint = computeInterfaceFingerprint();
+    this.baselineProxyRoute = await resolveSystemProxyRoute();
+    this.lastObservedProxyRoute = this.baselineProxyRoute;
     this.status = 'watching';
     this.startedAt = new Date().toISOString();
     this.lastTripReason = null;
@@ -1037,6 +1057,20 @@ export class GuardEngine extends EventEmitter {
       const currentFp = computeInterfaceFingerprint();
       if (this.baselineIfaceFingerprint && currentFp !== this.baselineIfaceFingerprint) {
         await this.trip('检测到系统网卡 / 路由环境发生变化');
+        return;
+      }
+
+      const currentProxyRoute = await resolveSystemProxyRoute();
+      if (this.baselineProxyRoute && currentProxyRoute !== this.baselineProxyRoute) {
+        const prevRoute = this.baselineProxyRoute;
+        this.baselineProxyRoute = currentProxyRoute;
+        this.lastObservedProxyRoute = currentProxyRoute;
+        const turnedOffSystemProxy = prevRoute !== 'DIRECT' && currentProxyRoute === 'DIRECT';
+        if (turnedOffSystemProxy && !hasActiveTunInterface()) {
+          await this.trip('检测到系统代理已关闭');
+          return;
+        }
+        void this.inspectNow(true);
         return;
       }
     }

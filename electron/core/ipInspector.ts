@@ -157,11 +157,66 @@ function formatUtcOffset(offsetSec: number | null): string {
   return `UTC${sign}${label}`;
 }
 
+export function runtimeFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electronMod = require('electron') as {
+      app?: { isReady?: () => boolean };
+      net?: { fetch?: typeof fetch };
+    };
+    if (electronMod?.net?.fetch && electronMod?.app?.isReady?.()) {
+      return electronMod.net.fetch(url, { cache: 'no-store', ...init });
+    }
+  } catch {
+  }
+  return fetch(url, { cache: 'no-store', ...init });
+}
+
+export async function resolveSystemProxyRoute(
+  targetUrl = 'https://www.cloudflare.com'
+): Promise<string> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electronMod = require('electron') as {
+      app?: { isReady?: () => boolean };
+      session?: { defaultSession?: { resolveProxy?: (u: string) => Promise<string> } };
+    };
+    if (electronMod?.app?.isReady?.() && electronMod?.session?.defaultSession?.resolveProxy) {
+      const resolved = await electronMod.session.defaultSession.resolveProxy(targetUrl);
+      return String(resolved || 'DIRECT').trim() || 'DIRECT';
+    }
+  } catch {
+  }
+  return 'DIRECT';
+}
+
+export function extractProxyHostPort(proxyRoute: string): string {
+  const m = String(proxyRoute || '').match(/\b(?:PROXY|HTTPS|SOCKS|SOCKS4|SOCKS5)\s+([^\s;]+)/i);
+  return m ? m[1].trim() : '';
+}
+
+export function hasActiveTunInterface(): boolean {
+  const ifaces = os.networkInterfaces();
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    if (/(tun|utun|wintun|clash|mihomo|meta|sing|wireguard|wg\d|tailscale|warp|tap)/i.test(name)) {
+      return true;
+    }
+    for (const item of list) {
+      if (item.internal) continue;
+      if (item.family === 'IPv4' && (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 async function fetchWithTimeout(url: string, timeoutMs = 5000): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, {
+    return await runtimeFetch(url, {
       signal: controller.signal,
       headers: {
         'User-Agent': 'CleanKeeper/1.0.0',
@@ -629,12 +684,16 @@ export async function runIpInspection(
   const localOffsetLabel = formatUtcOffset(localOffsetSec);
   const localTimezone = localOffsetLabel ? `${localTzId} (${localOffsetLabel})` : localTzId;
 
+  const systemProxyRoute = await resolveSystemProxyRoute();
+  const effectiveProxyTarget =
+    policy.proxyAddress.trim() || extractProxyHostPort(systemProxyRoute);
+
   const [cf, regularPrimary, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
     queryCloudflareTrace(),
     queryRegularPrimaryIpInfo(localTzId, localOffsetSec),
     queryChinaSplitExit(),
     queryDnsExit(),
-    proxyMode === 'direct' ? Promise.resolve(null) : checkProxyPortAlive(policy.proxyAddress),
+    effectiveProxyTarget ? checkProxyPortAlive(effectiveProxyTarget) : Promise.resolve(null),
     queryOutboundIpv6(),
   ]);
 
