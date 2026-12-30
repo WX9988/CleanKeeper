@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Home,
   Globe,
@@ -25,12 +25,10 @@ import {
   ArrowRight,
   Minimize2,
   Clock,
-  ExternalLink,
 } from 'lucide-react';
 import {
   CleanKeeperConfig,
   CloseRequestPayload,
-  DetectedProxyClient,
   DiscoveredApp,
   GuardStateSnapshot,
   RemoteAppConfig,
@@ -118,11 +116,10 @@ export default function App() {
   const [logoutNotice, setLogoutNotice] = useState<string | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [proxyClients, setProxyClients] = useState<DetectedProxyClient[]>([]);
-  const [launchingProxyPath, setLaunchingProxyPath] = useState<string | null>(null);
   const [closeConfirmPayload, setCloseConfirmPayload] = useState<CloseRequestPayload | null>(null);
   const [closeActionBusy, setCloseActionBusy] = useState(false);
   const [showNoProxyModal, setShowNoProxyModal] = useState(false);
+  const waitingProxyPromptedRef = useRef(false);
 
   useEffect(() => {
     let unsubState: (() => void) | undefined;
@@ -138,7 +135,7 @@ export default function App() {
       setSession(sess);
       setConfig(cfg);
       setState(snap);
-      if (sess) {
+      if (sess && snap.status !== 'waiting_proxy') {
         setWelcomeModalView('intro');
       }
       setSessionLoaded(true);
@@ -147,18 +144,10 @@ export default function App() {
       unsubSession = window.cleanKeeper.onSessionChange((next) => setSession(next));
       unsubCloseReq = window.cleanKeeper.onCloseRequested((payload) => {
         setCloseConfirmPayload(payload);
-        void window.cleanKeeper
-          .scanProxyClients()
-          .then(setProxyClients)
-          .catch(() => {});
       });
       void window.cleanKeeper.getRemoteAppConfig().then((rc) => {
         if (rc) setRemoteConfig(rc);
       });
-      void window.cleanKeeper
-        .scanProxyClients()
-        .then(setProxyClients)
-        .catch(() => {});
     })();
     return () => {
       if (unsubState) unsubState();
@@ -170,13 +159,17 @@ export default function App() {
 
   useEffect(() => {
     if (state?.status === 'watching') {
+      waitingProxyPromptedRef.current = false;
       setShowNoProxyModal(false);
       setCloseConfirmPayload(null);
-    } else if (state?.status === 'waiting_proxy' && proxyClients.length === 0) {
-      void window.cleanKeeper
-        .scanProxyClients()
-        .then(setProxyClients)
-        .catch(() => {});
+    } else if (state?.status === 'waiting_proxy') {
+      if (!waitingProxyPromptedRef.current) {
+        waitingProxyPromptedRef.current = true;
+        setWelcomeModalView((cur) => (cur === 'intro' ? null : cur));
+        setShowNoProxyModal(true);
+      }
+    } else {
+      waitingProxyPromptedRef.current = false;
     }
   }, [state?.status]);
 
@@ -243,17 +236,6 @@ export default function App() {
     }
   };
 
-  const handleLaunchProxyClient = async (client: DetectedProxyClient) => {
-    setLaunchingProxyPath(client.executablePath);
-    try {
-      await window.cleanKeeper.launchProxyClient(client.executablePath);
-    } finally {
-      setTimeout(() => {
-        setLaunchingProxyPath((cur) => (cur === client.executablePath ? null : cur));
-      }, 1200);
-    }
-  };
-
   const handleToggleGuard = async () => {
     setToggling(true);
     try {
@@ -263,10 +245,7 @@ export default function App() {
       } else {
         const nextSnap = await window.cleanKeeper.startWatching();
         if (nextSnap.status === 'waiting_proxy') {
-          void window.cleanKeeper
-            .scanProxyClients()
-            .then(setProxyClients)
-            .catch(() => {});
+          waitingProxyPromptedRef.current = true;
           setShowNoProxyModal(true);
         }
       }
@@ -395,7 +374,6 @@ export default function App() {
   const isWatching = state.status === 'watching';
   const isWaitingProxy = state.status === 'waiting_proxy';
   const isTripped = state.status === 'tripped';
-  const primaryProxyClient = proxyClients[0] || null;
   const closeEffectiveProxyState =
     state.lastReport?.detectedProxyState || closeConfirmPayload?.detectedProxyState || 'unknown';
   const isCloseNoProxy = closeEffectiveProxyState === 'no_proxy';
@@ -623,7 +601,7 @@ export default function App() {
             <div className="flex items-center gap-2">
               <Clock className="h-4 w-4 shrink-0" />
               <span>
-                暂未检测到代理开启 · 正在等待代理上线（
+                暂未检测到代理开启 · 请先开启您的代理工具后再使用 AI 软件（
                 {config.policy.blockOverseasWhenNoProxy !== false
                   ? state.isAdminPrivileged
                     ? '已启用 0ms 防火墙断网防呆'
@@ -633,21 +611,15 @@ export default function App() {
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {primaryProxyClient && (
-                <button
-                  type="button"
-                  disabled={launchingProxyPath === primaryProxyClient.executablePath}
-                  onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-[#FF9500] px-3 py-1 text-xs font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                  <span>
-                    {launchingProxyPath === primaryProxyClient.executablePath
-                      ? `正在打开 ${primaryProxyClient.name}...`
-                      : `一键打开 ${primaryProxyClient.name}`}
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void handleInspect()}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#FF9500] px-3 py-1 text-xs font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
+                <span>{checking ? '检测中...' : '已开启，立即检测'}</span>
+              </button>
               <button
                 type="button"
                 disabled={toggling}
@@ -1117,7 +1089,7 @@ export default function App() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[420px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+            className="w-full max-w-[430px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
           >
             <div className="mb-3 flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -1126,10 +1098,10 @@ export default function App() {
                 </span>
                 <div>
                   <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
-                    暂未检测到代理软件开启
+                    请先开启代理，再使用 AI 软件
                   </h3>
                   <p className="text-[11px] text-neutral-400">
-                    已进入温和等待态，打开代理后会自动开启守护
+                    暂未检测到代理网络 · 打开任意代理工具后将自动进入守护
                   </p>
                 </div>
               </div>
@@ -1143,42 +1115,32 @@ export default function App() {
             </div>
 
             <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
-              您暂未开启代理软件，请先开启代理软件后再启动守护（已进入等待态，打开代理后会自动开启守护）。
+              CleanKeeper 已就绪待命。请先手动打开您的代理工具并连接海外节点，再启动 Claude、Cursor 等 AI 软件；代理开启后本提示会自动关闭并切换为实时守护。
               {config.policy.blockOverseasWhenNoProxy !== false && (
                 <div className="mt-1.5 text-[11px] opacity-90">
-                  等待期间已启用
+                  待命期间已自动启用
                   {state.isAdminPrivileged ? ' 0ms 防火墙断网防呆' : ' 500ms 进程拦截防呆'}
-                  ，防止海外 AI 软件直连国内。
+                  ，防止误开海外 AI 软件导致国内直连。
                 </div>
               )}
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {primaryProxyClient && (
-                <button
-                  type="button"
-                  disabled={launchingProxyPath === primaryProxyClient.executablePath}
-                  onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#FF9500] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#e58600] disabled:opacity-60"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>
-                    {launchingProxyPath === primaryProxyClient.executablePath
-                      ? `正在打开 ${primaryProxyClient.name}...`
-                      : `一键打开 ${primaryProxyClient.name}`}
-                  </span>
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={checking}
+                onClick={() => void handleInspect()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E2E7] bg-white px-4 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 disabled:opacity-60 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${checking ? 'animate-spin' : ''}`} />
+                <span>{checking ? '检测中...' : '已开启，立即检测'}</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowNoProxyModal(false)}
-                className={`rounded-xl px-4 py-2 text-xs font-medium transition-colors ${
-                  primaryProxyClient
-                    ? 'border border-[#E2E2E7] bg-white text-neutral-700 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#1C1C1E] dark:text-neutral-200 dark:hover:bg-[#2C2C2E]'
-                    : 'bg-[#34C759] text-white hover:bg-[#2fb851]'
-                }`}
+                className="rounded-xl bg-[#34C759] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851]"
               >
-                知道了
+                我知道了
               </button>
             </div>
           </div>
@@ -1221,9 +1183,19 @@ export default function App() {
             </div>
 
             <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
-              当前未处于实时守护状态，隐藏或退出后 CleanKeeper 不会监测代理掉线或 IP 漂移，
-              <strong className="font-semibold">请注意不要误关代理工具</strong>
-              ，以免海外 AI 软件直连国内触发风控。
+              {isCloseNoProxy ? (
+                <>
+                  当前暂未检测到代理网络，隐藏或退出后 CleanKeeper 不会拦截直连风险，
+                  <strong className="font-semibold">请先开启您的代理工具后再使用海外 AI 软件</strong>
+                  ，以免国内直连触发风控。
+                </>
+              ) : (
+                <>
+                  当前未处于实时守护状态，隐藏或退出后 CleanKeeper 不会监测代理掉线或 IP 漂移，
+                  <strong className="font-semibold">请注意不要误关代理工具</strong>
+                  ，以免海外 AI 软件直连国内触发风控。
+                </>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">
@@ -1237,31 +1209,14 @@ export default function App() {
                   {closeActionBusy ? '正在开启守护...' : '立即开启守护并缩入后台'}
                 </button>
               ) : (
-                <>
-                  <button
-                    type="button"
-                    disabled={closeActionBusy}
-                    onClick={() => setCloseConfirmPayload(null)}
-                    className="w-full rounded-xl bg-[#34C759] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
-                  >
-                    留在界面去开代理
-                  </button>
-                  {primaryProxyClient && (
-                    <button
-                      type="button"
-                      disabled={launchingProxyPath === primaryProxyClient.executablePath}
-                      onClick={() => void handleLaunchProxyClient(primaryProxyClient)}
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#FF9500] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#e58600] disabled:opacity-60"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>
-                        {launchingProxyPath === primaryProxyClient.executablePath
-                          ? `正在打开 ${primaryProxyClient.name}...`
-                          : `一键打开 ${primaryProxyClient.name}`}
-                      </span>
-                    </button>
-                  )}
-                </>
+                <button
+                  type="button"
+                  disabled={closeActionBusy}
+                  onClick={() => setCloseConfirmPayload(null)}
+                  className="w-full rounded-xl bg-[#34C759] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+                >
+                  留在界面，先去开代理
+                </button>
               )}
 
               <button

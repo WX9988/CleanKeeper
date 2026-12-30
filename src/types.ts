@@ -6,13 +6,6 @@ export type DetectedProxyState = 'no_proxy' | 'rule' | 'global' | 'unknown';
 export type HealthVerdict = 'clean' | 'caution' | 'danger' | 'unknown';
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-export interface DetectedProxyClient {
-  id: string;
-  name: string;
-  executablePath: string;
-  iconDataUrl?: string;
-}
-
 export interface CloseRequestPayload {
   status: GuardStatus;
   detectedProxyState: DetectedProxyState;
@@ -388,8 +381,6 @@ export interface CleanKeeperApi {
   unlockAllLaunchLocks: () => Promise<LaunchLockActionResult>;
   refreshProcesses: () => Promise<GuardStateSnapshot>;
   scanLocalApps: () => Promise<DiscoveredApp[]>;
-  scanProxyClients: () => Promise<DetectedProxyClient[]>;
-  launchProxyClient: (executablePath: string) => Promise<{ ok: boolean; message?: string }>;
   listInstalledApps: () => Promise<DiscoveredApp[]>;
   getFileIcon: (filePath: string) => Promise<string | undefined>;
   pickExecutable: () => Promise<string | null>;

@@ -8,7 +8,6 @@ import {
   ConnectivityRegionId,
   ConnectivitySiteResult,
   CustomIpLookupResult,
-  DetectedProxyClient,
   DiscoveredApp,
   FeedbackSubmitInput,
   FeedbackSubmitResult,
@@ -68,8 +67,6 @@ export interface CleanKeeperApi {
   unlockAllLaunchLocks: () => Promise<LaunchLockActionResult>;
   refreshProcesses: () => Promise<GuardStateSnapshot>;
   scanLocalApps: () => Promise<DiscoveredApp[]>;
-  scanProxyClients: () => Promise<DetectedProxyClient[]>;
-  launchProxyClient: (executablePath: string) => Promise<{ ok: boolean; message?: string }>;
   listInstalledApps: () => Promise<DiscoveredApp[]>;
   getFileIcon: (filePath: string) => Promise<string | undefined>;
   pickExecutable: () => Promise<string | null>;
@@ -128,8 +125,6 @@ const api: CleanKeeperApi = {
   unlockAllLaunchLocks: () => ipcRenderer.invoke('ck:unlockAllLaunchLocks'),
   refreshProcesses: () => ipcRenderer.invoke('ck:refreshProcesses'),
   scanLocalApps: () => ipcRenderer.invoke('ck:scanLocalApps'),
-  scanProxyClients: () => ipcRenderer.invoke('ck:scanProxyClients'),
-  launchProxyClient: (executablePath) => ipcRenderer.invoke('ck:launchProxyClient', executablePath),
   listInstalledApps: () => ipcRenderer.invoke('ck:listInstalledApps'),
   getFileIcon: (filePath) => ipcRenderer.invoke('ck:getFileIcon', filePath),
   pickExecutable: () => ipcRenderer.invoke('ck:pickExecutable'),

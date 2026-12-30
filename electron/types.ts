@@ -6,13 +6,6 @@ export type DetectedProxyState = 'no_proxy' | 'rule' | 'global' | 'unknown';
 export type HealthVerdict = 'clean' | 'caution' | 'danger' | 'unknown';
 export type ThemeMode = 'system' | 'light' | 'dark';
 
-export interface DetectedProxyClient {
-  id: string;
-  name: string;
-  executablePath: string;
-  iconDataUrl?: string;
-}
-
 export interface CloseRequestPayload {
   status: GuardStatus;
   detectedProxyState: DetectedProxyState;

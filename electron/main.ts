@@ -1,6 +1,5 @@
 import fs from 'fs';
 import path from 'path';
-import { spawn } from 'child_process';
 import {
   app,
   BrowserWindow,
@@ -31,10 +30,8 @@ import {
 } from './core/networkTools';
 import {
   extractFileIconDataUrl,
-  isKnownProxyClientPath,
   listInstalledApps,
   scanLocalApps,
-  scanLocalProxyClients,
 } from './platform/appScanner';
 import {
   CleanKeeperConfig,
@@ -669,23 +666,6 @@ function registerIpc() {
     return guardEngine.getSnapshot();
   });
   ipcMain.handle('ck:scanLocalApps', () => scanLocalApps(configStore.get().apps));
-  ipcMain.handle('ck:scanProxyClients', () => scanLocalProxyClients());
-  ipcMain.handle('ck:launchProxyClient', async (_e, executablePath: string) => {
-    const targetPath = typeof executablePath === 'string' ? executablePath.trim() : '';
-    if (!targetPath || !isKnownProxyClientPath(targetPath)) {
-      return { ok: false, message: '未找到有效的本地代理软件路径' };
-    }
-    try {
-      if (process.platform === 'darwin' && targetPath.toLowerCase().endsWith('.app')) {
-        spawn('open', ['-a', targetPath], { detached: true, stdio: 'ignore' }).unref();
-      } else {
-        spawn(targetPath, [], { detached: true, stdio: 'ignore', windowsHide: false }).unref();
-      }
-      return { ok: true, message: '已尝试启动代理软件' };
-    } catch {
-      return { ok: false, message: '拉起代理软件失败，请手动打开' };
-    }
-  });
   ipcMain.handle('ck:listInstalledApps', () => listInstalledApps());
   ipcMain.handle('ck:getFileIcon', (_e, filePath: string) => extractFileIconDataUrl(filePath));
   ipcMain.handle('ck:runConnectivityTest', (_e, region?: ConnectivityRegionId) =>
@@ -853,6 +833,12 @@ if (gotSingleInstanceLock) {
         void guardEngine.startWatching().then((snap) => {
           if (snap.status === 'waiting_proxy') {
             showMainWindow();
+            if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
+              new Notification({
+                title: 'CleanKeeper 提醒：请先开启代理',
+                body: '暂未检测到代理网络，请先打开您的代理工具后再使用 AI 软件',
+              }).show();
+            }
           }
         });
       }
