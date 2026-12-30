@@ -519,10 +519,21 @@ interface CloudflareTraceInfo {
   tls: string | null;
 }
 
+interface AuxProbeCache {
+  cfIp: string;
+  regularPrimary: PrimaryIpInfo | null;
+  cnExit: { ip: string | null; location: string | null };
+  dnsExit: { ip: string | null; geo: string | null };
+  outboundIpv6: string | null;
+  expiresAt: number;
+}
+
+let auxProbeCache: AuxProbeCache | null = null;
+
 export async function queryCloudflareTrace(): Promise<CloudflareTraceInfo> {
   const endpoints = [
-    { url: 'https://www.cloudflare.com/cdn-cgi/trace', timeoutMs: 4500 },
-    { url: 'https://1.1.1.1/cdn-cgi/trace', timeoutMs: 3500 },
+    { url: 'https://www.cloudflare.com/cdn-cgi/trace', timeoutMs: 6000 },
+    { url: 'https://1.1.1.1/cdn-cgi/trace', timeoutMs: 5000 },
   ];
   for (const { url, timeoutMs } of endpoints) {
     try {
@@ -548,6 +559,16 @@ export async function queryCloudflareTrace(): Promise<CloudflareTraceInfo> {
       }
     } catch {
     }
+  }
+  try {
+    const res = await fetchWithTimeout('https://api.ipify.org?format=json', 4000);
+    if (res.ok) {
+      const d = (await res.json()) as { ip?: string };
+      if (d?.ip && typeof d.ip === 'string') {
+        return { ip: d.ip.trim(), loc: null, colo: null, warp: null, http: null, tls: null };
+      }
+    }
+  } catch {
   }
   return { ip: null, loc: null, colo: null, warp: null, http: null, tls: null };
 }
@@ -688,14 +709,44 @@ export async function runIpInspection(
   const effectiveProxyTarget =
     policy.proxyAddress.trim() || extractProxyHostPort(systemProxyRoute);
 
-  const [cf, regularPrimary, cnExit, dnsExit, proxyAlive, outboundIpv6] = await Promise.all([
+  const [cf, proxyAlive] = await Promise.all([
     queryCloudflareTrace(),
-    queryRegularPrimaryIpInfo(localTzId, localOffsetSec),
-    queryChinaSplitExit(),
-    queryDnsExit(),
     effectiveProxyTarget ? checkProxyPortAlive(effectiveProxyTarget) : Promise.resolve(null),
-    queryOutboundIpv6(),
   ]);
+
+  const canReuseAux =
+    !forceRefresh &&
+    Boolean(cf.ip) &&
+    Boolean(auxProbeCache && auxProbeCache.cfIp === cf.ip && auxProbeCache.expiresAt > Date.now());
+
+  let regularPrimary: PrimaryIpInfo | null;
+  let cnExit: { ip: string | null; location: string | null };
+  let dnsExit: { ip: string | null; geo: string | null };
+  let outboundIpv6: string | null;
+
+  if (canReuseAux && auxProbeCache) {
+    regularPrimary = auxProbeCache.regularPrimary;
+    cnExit = auxProbeCache.cnExit;
+    dnsExit = auxProbeCache.dnsExit;
+    outboundIpv6 = auxProbeCache.outboundIpv6;
+  } else {
+    [regularPrimary, cnExit, dnsExit, outboundIpv6] = await Promise.all([
+      queryRegularPrimaryIpInfo(localTzId, localOffsetSec),
+      queryChinaSplitExit(),
+      queryDnsExit(),
+      queryOutboundIpv6(),
+    ]);
+    if (cf.ip) {
+      auxProbeCache = {
+        cfIp: cf.ip,
+        regularPrimary,
+        cnExit,
+        dnsExit,
+        outboundIpv6,
+        expiresAt: Date.now() + 5 * 60 * 1000,
+      };
+    }
+  }
 
   const usingLocalProxyDns = dnsServers.some((s) => {
     const v = s.trim();
@@ -736,10 +787,13 @@ export async function runIpInspection(
   const reasons: string[] = [];
 
   if (!defaultIp) {
+    const proxyPresent = Boolean(
+      hostSec.tunActive || proxyAlive === true || systemProxyRoute !== 'DIRECT'
+    );
     return {
       checkedAt,
       proxyMode,
-      detectedProxyState: 'no_proxy',
+      detectedProxyState: proxyPresent ? 'unknown' : 'no_proxy',
       defaultIp: null,
       directIp,
       cloudflareIp: cf.ip,
@@ -783,7 +837,7 @@ export async function runIpInspection(
       proxyAlive,
       purityScore: 0,
       verdict: 'danger',
-      reasons: ['无法获取公网出口 IP'],
+      reasons: [proxyPresent ? '海外代理线路暂时超时，请稍候或重试' : '无法获取公网出口 IP'],
       error: 'Unable to resolve exit IP',
     };
   }

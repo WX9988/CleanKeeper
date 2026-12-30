@@ -1,5 +1,6 @@
 import fs from 'fs';
 import os from 'os';
+import path from 'path';
 import { spawn } from 'child_process';
 import { EventEmitter } from 'events';
 import {
@@ -77,6 +78,9 @@ export class GuardEngine extends EventEmitter {
   private autoShieldActive = false;
   private manualEmergencyTrip = false;
   private lastHeartbeatWasOffline = false;
+  private consecutiveHeartbeatMisses = 0;
+  private consecutiveNoIpFailures = 0;
+  private guardLogPath: string | null = null;
   private isAdminPrivileged = false;
   private adminChecked = false;
   private baselineIfaceFingerprint = '';
@@ -96,6 +100,15 @@ export class GuardEngine extends EventEmitter {
     this.runInspectionFn = deps?.runInspection || runIpInspection;
     this.findProcessesFn = deps?.findProcesses || findProtectedProcesses;
     this.terminateProcessesFn = deps?.terminateProcesses || terminateProcessMatches;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const electronMod = require('electron') as { app?: { getPath?: (name: string) => string } };
+      if (electronMod?.app?.getPath) {
+        this.guardLogPath = path.join(electronMod.app.getPath('userData'), 'cleankeeper-guard.log');
+      }
+    } catch {
+      this.guardLogPath = null;
+    }
     if (!deps?.skipBackgroundTimers) {
       this.startLatencyHeartbeat();
       this.startIdleLockWatcher();
@@ -430,7 +443,7 @@ export class GuardEngine extends EventEmitter {
       for (const url of urls) {
         const start = Date.now();
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 2200);
+        const timer = setTimeout(() => controller.abort(), 4500);
         try {
           const res = await runtimeFetch(url, {
             method: 'GET',
@@ -473,6 +486,7 @@ export class GuardEngine extends EventEmitter {
     this.lastObservedProxyRoute = currentProxyRoute;
 
     if (newCfIp) {
+      this.consecutiveHeartbeatMisses = 0;
       const recoveredFromOffline = this.lastHeartbeatWasOffline;
       this.lastHeartbeatWasOffline = false;
       const prevHeartbeatIp = this.lastHeartbeatCfIp;
@@ -507,10 +521,32 @@ export class GuardEngine extends EventEmitter {
         }
       }
     } else {
-      this.lastHeartbeatWasOffline = true;
+      this.consecutiveHeartbeatMisses += 1;
+      if (this.consecutiveHeartbeatMisses >= 2) {
+        this.lastHeartbeatWasOffline = true;
+      }
       if (proxyRouteChanged && !this.inspectionInFlight) {
         void this.inspectNow(true, { silent: this.status !== 'watching' });
       }
+    }
+  }
+
+  private appendGuardLog(level: GuardEvent['level'], message: string) {
+    if (!this.guardLogPath) return;
+    try {
+      if (fs.existsSync(this.guardLogPath)) {
+        const st = fs.statSync(this.guardLogPath);
+        if (st.size > 200 * 1024) {
+          const tail = fs.readFileSync(this.guardLogPath, 'utf-8').slice(-80 * 1024);
+          fs.writeFileSync(this.guardLogPath, tail, 'utf-8');
+        }
+      }
+      fs.appendFileSync(
+        this.guardLogPath,
+        `[${new Date().toISOString()}] [${this.status}] [${level}] ${message}\n`,
+        'utf-8'
+      );
+    } catch {
     }
   }
 
@@ -522,6 +558,7 @@ export class GuardEngine extends EventEmitter {
       message,
     };
     this.events = [ev, ...this.events].slice(0, 80);
+    this.appendGuardLog(level, message);
     this.emit('state', this.getSnapshot());
   }
 
@@ -558,6 +595,24 @@ export class GuardEngine extends EventEmitter {
       if (seq !== this.inspectionSeq) {
         return this.lastReport || report;
       }
+      if (report.defaultIp) {
+        this.consecutiveNoIpFailures = 0;
+      } else if (
+        this.status === 'watching' &&
+        (hasActiveTunInterface() || (await resolveSystemProxyRoute()) !== 'DIRECT')
+      ) {
+        this.consecutiveNoIpFailures += 1;
+        if (this.consecutiveNoIpFailures < 2) {
+          this.pushEvent('info', '海外线路短暂超时，2 秒后自动复检确认');
+          setTimeout(() => {
+            if (this.status === 'watching' && !this.inspectionInFlight) {
+              void this.inspectNow(false, { silent: true });
+            }
+          }, 2000);
+          return this.lastReport || report;
+        }
+      }
+
       this.lastReport = report;
       if (report.cloudflareIp) {
         this.lastHeartbeatCfIp = report.cloudflareIp;
