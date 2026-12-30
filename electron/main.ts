@@ -852,11 +852,13 @@ if (gotSingleInstanceLock) {
       try {
         const currentCfg = configStore.get();
         const defaultAutoBackfillIds = new Set(['claude-desktop', 'codex', 'orca', 'cursor', 'chatgpt']);
+        const isTransientPath = (p?: string) =>
+          Boolean(p && /(daemon-host-profiles|\\temp\\|\\cache\\)/i.test(p));
         const needsBackfill = currentCfg.apps.some(
           (a) =>
             a.region !== 'domestic' &&
             (a.enabled || defaultAutoBackfillIds.has(a.id)) &&
-            (!a.executablePath || !fs.existsSync(a.executablePath))
+            (!a.executablePath || !fs.existsSync(a.executablePath) || isTransientPath(a.executablePath))
         );
         if (!needsBackfill) return;
 
@@ -866,7 +868,11 @@ if (gotSingleInstanceLock) {
         const nextApps = currentCfg.apps.map((a) => {
           if (a.region === 'domestic') return a;
           if (!a.enabled && !defaultAutoBackfillIds.has(a.id)) return a;
-          const hasValidExe = Boolean(a.executablePath && fs.existsSync(a.executablePath));
+          const hasValidExe = Boolean(
+            a.executablePath &&
+              fs.existsSync(a.executablePath) &&
+              !isTransientPath(a.executablePath)
+          );
           if (hasValidExe && a.iconDataUrl) return a;
           const matched = byId.get(a.id);
           if (!matched?.executablePath) return a;
@@ -879,7 +885,7 @@ if (gotSingleInstanceLock) {
         });
         if (changed) {
           saveAndBroadcastConfig({ ...currentCfg, apps: nextApps });
-          void guardEngine.syncLaunchLocks();
+          void guardEngine.syncAfterConfigUpdate();
         }
       } catch {
       }

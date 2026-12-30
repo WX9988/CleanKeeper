@@ -243,6 +243,7 @@ export interface ProcessMatch {
   appId: string;
   appName: string;
   isChild: boolean;
+  executablePath?: string;
 }
 
 export interface LatencySample {

@@ -8,6 +8,7 @@ interface RawProcess {
   pid: number;
   ppid: number;
   name: string;
+  executablePath?: string;
 }
 
 function normalizeProcName(name: string): string {
@@ -22,7 +23,7 @@ async function listAllProcesses(): Promise<RawProcess[]> {
         [
           '-NoProfile',
           '-Command',
-          'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name | ConvertTo-Json -Compress',
+          'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath | ConvertTo-Json -Compress',
         ],
         { maxBuffer: 10 * 1024 * 1024, windowsHide: true }
       );
@@ -35,6 +36,10 @@ async function listAllProcesses(): Promise<RawProcess[]> {
           pid: p.ProcessId,
           ppid: typeof p.ParentProcessId === 'number' ? p.ParentProcessId : 0,
           name: String(p.Name || ''),
+          executablePath:
+            typeof p.ExecutablePath === 'string' && p.ExecutablePath.trim()
+              ? p.ExecutablePath.trim()
+              : undefined,
         }));
     } catch {
       return [];
@@ -135,6 +140,7 @@ export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<Proc
           appId: app.id,
           appName: app.name,
           isChild: false,
+          executablePath: proc.executablePath,
         });
       }
 
@@ -153,6 +159,7 @@ export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<Proc
               appId: app.id,
               appName: app.name,
               isChild: true,
+              executablePath: kid.executablePath,
             });
             queue.push(kid.pid);
           }

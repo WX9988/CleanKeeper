@@ -23,7 +23,7 @@ import {
   runtimeFetch,
 } from './ipInspector';
 import { findProtectedProcesses, terminateProcessMatches } from '../platform/processManager';
-import { FirewallManager } from '../platform/firewallManager';
+import { FirewallManager, isSafeToBlockExe } from '../platform/firewallManager';
 
 function computeInterfaceFingerprint(): string {
   const ifaces = os.networkInterfaces();
@@ -181,6 +181,18 @@ export class GuardEngine extends EventEmitter {
         return;
       }
 
+      if (process.platform === 'win32' && this.isAdminPrivileged) {
+        const hasUnshieldedExe = matches.some(
+          (m) =>
+            m.executablePath &&
+            isSafeToBlockExe(m.executablePath, { allowNode: true }) &&
+            !this.firewall.hasAutoShieldedExe(m.executablePath)
+        );
+        if (hasUnshieldedExe) {
+          await this.firewall.sealAutoShieldApps(cfg.apps, matches);
+        }
+      }
+
       const activeKeys = new Set(matches.map((m) => `${m.appId}:${m.pid}`));
       for (const k of Array.from(this.autoShieldNotifiedPids)) {
         if (!activeKeys.has(k)) this.autoShieldNotifiedPids.delete(k);
@@ -235,7 +247,9 @@ export class GuardEngine extends EventEmitter {
         await this.refreshAdminPrivilege();
       }
       if (process.platform === 'win32' && this.isAdminPrivileged) {
-        await this.firewall.sealAutoShieldApps(this.getConfig().apps);
+        const cfg = this.getConfig();
+        const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+        await this.firewall.sealAutoShieldApps(cfg.apps, liveMatches);
       } else if (this.firewall.getAutoShieldedAppIds().length > 0) {
         await this.firewall.unsealAutoShieldApps(false);
       }
@@ -710,7 +724,8 @@ export class GuardEngine extends EventEmitter {
     await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
 
     if (cfg.policy.mode === 'strict') {
-      const fwRes = await this.firewall.enableHardLock(cfg.apps);
+      const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+      const fwRes = await this.firewall.enableHardLock(cfg.apps, liveMatches);
       this.pushEvent(fwRes.ok ? 'success' : 'warn', fwRes.message);
     }
 
@@ -833,7 +848,8 @@ export class GuardEngine extends EventEmitter {
     const cfg = this.getConfig();
     if (this.status === 'watching') {
       if (cfg.policy.mode === 'strict') {
-        await this.firewall.enableHardLock(cfg.apps);
+        const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+        await this.firewall.enableHardLock(cfg.apps, liveMatches);
       } else if (this.firewall.isActive()) {
         await this.firewall.disableHardLock();
       }
@@ -1234,7 +1250,9 @@ export class GuardEngine extends EventEmitter {
     }
 
     if (action === 'firewall_block') {
-      const res = await this.firewall.blockAppsOnTrip(cfg.apps);
+      const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+      this.activeProcesses = liveMatches;
+      const res = await this.firewall.blockAppsOnTrip(cfg.apps, liveMatches);
       this.pushEvent(res.ok ? 'danger' : 'warn', res.message);
       await this.firewall.sealAllLaunchLocks(cfg.apps);
       if (res.ok) return;

@@ -1,6 +1,10 @@
+import crypto from 'crypto';
 import { execFile } from 'child_process';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { promisify } from 'util';
-import { ProtectedApp } from '../types';
+import { ProcessMatch, ProtectedApp } from '../types';
 
 const execFileAsync = promisify(execFile);
 const RULE_PREFIX = 'CleanKeeper_StrictBlock_';
@@ -14,18 +18,197 @@ export type FirewallExecRunner = (
   options?: { windowsHide?: boolean; timeout?: number }
 ) => Promise<{ stdout: string; stderr: string }>;
 
+const NEVER_BLOCK_DIR_RE =
+  /^(?:[a-z]:\\windows(?:\\|$)|[a-z]:\\programdata\\microsoft\\windows defender)/i;
+
+const NEVER_BLOCK_BASENAME_RE =
+  /^(?:cleankeeper\.exe|electron\.exe|explorer\.exe|cmd\.exe|powershell\.exe|pwsh\.exe|conhost\.exe|svchost\.exe|taskhostw\.exe|rundll32\.exe|msiexec\.exe|dllhost\.exe|csrss\.exe|wininit\.exe|services\.exe|lsass\.exe|searchhost\.exe|runtimebroker\.exe|sihost\.exe|ctfmon\.exe|openconsole\.exe|winpty-agent\.exe|rg\.exe|git\.exe|ssh\.exe|clash.*|mihomo.*|flclash.*|v2ray.*|xray.*|sing-box.*|hiddify.*|nekoray.*|nekobox.*|weixin\.exe|wechat\.exe|feishu\.exe|qq\.exe|dingtalk.*\.exe)$/i;
+
+const SKIP_COMPANION_BASENAME_RE =
+  /(?:unins|uninstall|setup|installer|update|updater|elevate|restart|crashpad|squirrel|pagent|journal-file-lock|node-pty)/i;
+
+const SKIP_COMPANION_DIR_RE =
+  /(?:^|\\)(?:win32-arm64|node-pty|ripgrep|locales|swiftshader|d3dcompiler)(?:\\|$)/i;
+
+const TUN_IFACE_NAME_RE =
+  /(tun|utun|wintun|clash|mihomo|meta|sing|flclash|hiddify|nekobox|nekoray|v2ray|xray|surge|shadowrocket|wireguard|wg\d|tailscale|warp|tap|openvpn|tun2socks)/i;
+
 function sanitizeRuleKey(id: string): string {
   return id.replace(/[^a-zA-Z0-9_-]/g, '_');
 }
 
-export function selectAutoShieldTargets(apps: ProtectedApp[]): ProtectedApp[] {
+function hashExePath(exePath: string): string {
+  return crypto.createHash('sha1').update(exePath.toLowerCase()).digest('hex').slice(0, 8);
+}
+
+function isSelfInstallPath(exePath: string): boolean {
+  try {
+    const selfExe = process.execPath ? path.resolve(process.execPath).toLowerCase() : '';
+    const norm = path.resolve(exePath).toLowerCase();
+    if (selfExe && norm === selfExe) return true;
+    const selfDir = selfExe ? path.dirname(selfExe) : '';
+    if (
+      selfDir &&
+      selfDir.includes('cleankeeper') &&
+      (norm === selfDir || norm.startsWith(`${selfDir}${path.sep}`))
+    ) {
+      return true;
+    }
+  } catch {
+  }
+  return false;
+}
+
+export function isSafeToBlockExe(exePath: string, opts?: { allowNode?: boolean }): boolean {
+  const trimmed = (exePath || '').trim();
+  if (!trimmed || !trimmed.toLowerCase().endsWith('.exe')) return false;
+  if (NEVER_BLOCK_DIR_RE.test(trimmed)) return false;
+  if (isSelfInstallPath(trimmed)) return false;
+  const base = path.basename(trimmed).toLowerCase();
+  if (NEVER_BLOCK_BASENAME_RE.test(base)) return false;
+  if (!opts?.allowNode && base === 'node.exe') return false;
+  return true;
+}
+
+function isGenericSharedDir(dirPath: string): boolean {
+  const norm = path.resolve(dirPath).toLowerCase().replace(/[\\\/]+$/, '');
+  return (
+    /^[a-z]:$/.test(norm) ||
+    norm.endsWith('\\program files') ||
+    norm.endsWith('\\program files (x86)') ||
+    norm.endsWith('\\program files\\windowsapps') ||
+    norm.endsWith('\\appdata\\local') ||
+    norm.endsWith('\\appdata\\local\\programs') ||
+    norm.endsWith('\\appdata\\roaming') ||
+    norm.endsWith('\\desktop') ||
+    norm.endsWith('\\downloads') ||
+    norm.endsWith('\\windows') ||
+    norm.endsWith('\\windows\\system32')
+  );
+}
+
+export function scanCompanionExecutables(mainExePath: string): string[] {
+  const results: string[] = [];
+  if (!mainExePath || !fs.existsSync(mainExePath)) return results;
+
+  const baseDir = path.dirname(path.resolve(mainExePath));
+  if (isGenericSharedDir(baseDir)) return results;
+
+  const seen = new Set<string>([path.resolve(mainExePath).toLowerCase()]);
+  const queue: Array<{ dir: string; depth: number }> = [{ dir: baseDir, depth: 0 }];
+
+  while (queue.length > 0 && results.length < 24) {
+    const current = queue.shift()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(current.dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(current.dir, entry.name);
+      if (entry.isDirectory()) {
+        if (current.depth < 4 && !SKIP_COMPANION_DIR_RE.test(fullPath)) {
+          queue.push({ dir: fullPath, depth: current.depth + 1 });
+        }
+        continue;
+      }
+      if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.exe')) continue;
+      if (SKIP_COMPANION_BASENAME_RE.test(entry.name)) continue;
+      const lower = fullPath.toLowerCase();
+      if (seen.has(lower)) continue;
+      if (!isSafeToBlockExe(fullPath, { allowNode: false })) continue;
+      seen.add(lower);
+      results.push(fullPath);
+      if (results.length >= 24) break;
+    }
+  }
+
+  return results;
+}
+
+export function collectAppFirewallBinaries(
+  app: ProtectedApp,
+  liveMatches: ProcessMatch[] = [],
+  opts?: { allowNode?: boolean }
+): string[] {
+  const byLower = new Map<string, string>();
+  const add = (p?: string, allowNode = false) => {
+    if (!p) return;
+    const trimmed = p.trim();
+    if (!trimmed) return;
+    if (!isSafeToBlockExe(trimmed, { allowNode })) return;
+    const key = trimmed.toLowerCase();
+    if (!byLower.has(key)) {
+      byLower.set(key, trimmed);
+    }
+  };
+
+  if (app.executablePath && app.executablePath.trim()) {
+    add(app.executablePath, false);
+    for (const companion of scanCompanionExecutables(app.executablePath)) {
+      add(companion, false);
+    }
+  }
+
+  for (const match of liveMatches) {
+    if (match.appId !== app.id || !match.executablePath) continue;
+    add(match.executablePath, Boolean(opts?.allowNode));
+    if (!match.isChild && fs.existsSync(match.executablePath)) {
+      for (const companion of scanCompanionExecutables(match.executablePath)) {
+        add(companion, false);
+      }
+    }
+  }
+
+  return Array.from(byLower.values());
+}
+
+export function selectAutoShieldTargets(
+  apps: ProtectedApp[],
+  liveMatches: ProcessMatch[] = []
+): ProtectedApp[] {
+  const liveAppIds = new Set(
+    liveMatches.filter((m) => Boolean(m.executablePath)).map((m) => m.appId)
+  );
   return apps.filter(
     (a) =>
       a.region !== 'domestic' &&
       a.enabled &&
       a.category !== 'browser' &&
-      Boolean(a.executablePath && a.executablePath.trim())
+      (Boolean(a.executablePath && a.executablePath.trim()) || liveAppIds.has(a.id))
   );
+}
+
+function getPhysicalNonTunLocalIps(): string[] {
+  const ifaces = os.networkInterfaces();
+  const ips: string[] = [];
+  for (const [name, list] of Object.entries(ifaces)) {
+    if (!list) continue;
+    const isTun =
+      TUN_IFACE_NAME_RE.test(name) ||
+      list.some(
+        (item) =>
+          !item.internal &&
+          item.family === 'IPv4' &&
+          (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))
+      );
+    if (isTun) continue;
+
+    for (const item of list) {
+      if (item.internal) continue;
+      if (item.family === 'IPv4') {
+        if (!ips.includes(item.address)) ips.push(item.address);
+      } else if (item.family === 'IPv6') {
+        const lower = item.address.toLowerCase();
+        if (/^[23][0-9a-f]{3}:/.test(lower) && !ips.includes(item.address)) {
+          ips.push(item.address);
+        }
+      }
+    }
+  }
+  return ips;
 }
 
 export interface FirewallResult {
@@ -37,8 +220,8 @@ export interface FirewallResult {
 export class FirewallManager {
   private activeRuleNames: string[] = [];
   private tripRuleNames: string[] = [];
-  private sealedLaunchLockIds = new Set<string>();
-  private autoShieldedPaths = new Map<string, string>();
+  private sealedLaunchLockRules = new Map<string, string[]>();
+  private autoShieldRulesByExe = new Map<string, { ruleName: string; appId: string; exePath: string }>();
   private disabledAdapters: string[] = [];
   private opQueue: Promise<unknown> = Promise.resolve();
   private execRunner: FirewallExecRunner;
@@ -68,6 +251,57 @@ export class FirewallManager {
     }
   }
 
+  private async addBlockRule(ruleName: string, exePath: string, extraArgs: string[] = []): Promise<void> {
+    await this.execRunner(
+      'netsh',
+      ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
+      { windowsHide: true }
+    ).catch(() => {});
+    await this.execRunner(
+      'netsh',
+      [
+        'advfirewall',
+        'firewall',
+        'add',
+        'rule',
+        `name=${ruleName}`,
+        'dir=out',
+        'action=block',
+        `program=${exePath}`,
+        ...extraArgs,
+        'enable=yes',
+      ],
+      { windowsHide: true }
+    );
+  }
+
+  private async deleteRulesByNames(ruleNames: string[]): Promise<void> {
+    if (process.platform !== 'win32' || ruleNames.length === 0) return;
+    await Promise.all(
+      ruleNames.map((ruleName) =>
+        this.execRunner(
+          'netsh',
+          ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
+          { windowsHide: true }
+        ).catch(() => {})
+      )
+    );
+  }
+
+  private async sweepRulesByPrefix(prefixes: string[]): Promise<void> {
+    if (process.platform !== 'win32' || prefixes.length === 0) return;
+    const patterns = prefixes.map((p) => `'${p}*'`).join(',');
+    await this.execRunner(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-Command',
+        `Get-NetFirewallRule -DisplayName ${patterns} -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
+      ],
+      { windowsHide: true, timeout: 8000 }
+    ).catch(() => {});
+  }
+
   async sealLaunchLockForApp(app: ProtectedApp): Promise<FirewallResult> {
     return this.enqueue(() => this.sealLaunchLockForAppUnlocked(app));
   }
@@ -76,43 +310,39 @@ export class FirewallManager {
     if (app.region === 'domestic') {
       return { ok: false, active: false, message: '免熔断白名单应用不可添加离线锁' };
     }
-    if (!app.executablePath || !app.executablePath.trim()) {
+    const binaries = collectAppFirewallBinaries(app, [], { allowNode: false });
+    if (binaries.length === 0) {
       return { ok: false, active: false, message: '请先绑定程序路径 (.exe) 再开启离线断网锁' };
     }
     if (process.platform !== 'win32') {
-      this.sealedLaunchLockIds.add(app.id);
+      this.sealedLaunchLockRules.set(app.id, []);
       return { ok: true, active: true, message: '已启用冷启动拦截与安全启动门禁' };
     }
 
-    const ruleName = `${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(app.id)}`;
+    const prevRules = this.sealedLaunchLockRules.get(app.id) || [];
+    if (prevRules.length > 0) {
+      await this.deleteRulesByNames(prevRules);
+    }
+
+    const safeId = sanitizeRuleKey(app.id);
+    const createdRules: string[] = [];
     try {
-      await this.execRunner(
-        'netsh',
-        ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-        { windowsHide: true }
-      ).catch(() => {});
-      await this.execRunner(
-        'netsh',
-        [
-          'advfirewall',
-          'firewall',
-          'add',
-          'rule',
-          `name=${ruleName}`,
-          'dir=out',
-          'action=block',
-          `program=${app.executablePath}`,
-          'enable=yes',
-        ],
-        { windowsHide: true }
+      await Promise.all(
+        binaries.map(async (exePath) => {
+          const ruleName = `${LAUNCH_LOCK_PREFIX}${safeId}_${hashExePath(exePath)}`;
+          await this.addBlockRule(ruleName, exePath);
+          createdRules.push(ruleName);
+        })
       );
-      this.sealedLaunchLockIds.add(app.id);
+      this.sealedLaunchLockRules.set(app.id, createdRules);
       return {
         ok: true,
         active: true,
-        message: `已为 ${app.name} 启用系统级离线断网锁（未通过 CleanKeeper 体检前彻底禁止联网）`,
+        message: `已为 ${app.name} 启用系统级离线断网锁（覆盖 ${createdRules.length} 个关联程序）`,
       };
     } catch {
+      await this.deleteRulesByNames(createdRules);
+      this.sealedLaunchLockRules.delete(app.id);
       return {
         ok: false,
         active: false,
@@ -127,14 +357,12 @@ export class FirewallManager {
 
   private async unsealLaunchLockForAppUnlocked(appId: string): Promise<void> {
     if (process.platform === 'win32') {
-      const ruleName = `${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(appId)}`;
-      await this.execRunner(
-        'netsh',
-        ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-        { windowsHide: true }
-      ).catch(() => {});
+      const safeId = sanitizeRuleKey(appId);
+      const tracked = this.sealedLaunchLockRules.get(appId) || [];
+      await this.deleteRulesByNames([`${LAUNCH_LOCK_PREFIX}${safeId}`, ...tracked]);
+      await this.sweepRulesByPrefix([`${LAUNCH_LOCK_PREFIX}${safeId}_`]);
     }
-    this.sealedLaunchLockIds.delete(appId);
+    this.sealedLaunchLockRules.delete(appId);
   }
 
   async sealAllLaunchLocks(apps: ProtectedApp[]): Promise<FirewallResult> {
@@ -146,7 +374,7 @@ export class FirewallManager {
           Boolean(a.executablePath && a.executablePath.trim())
       );
       const keepIds = new Set(lockedApps.map((a) => a.id));
-      for (const prevId of Array.from(this.sealedLaunchLockIds)) {
+      for (const prevId of Array.from(this.sealedLaunchLockRules.keys())) {
         if (!keepIds.has(prevId)) {
           await this.unsealLaunchLockForAppUnlocked(prevId);
         }
@@ -177,36 +405,29 @@ export class FirewallManager {
 
   async unsealAllLaunchLocks(knownAppIds: string[] = []): Promise<void> {
     return this.enqueue(async () => {
-      const idsToRemove = new Set<string>([...this.sealedLaunchLockIds, ...knownAppIds]);
-      if (process.platform === 'win32') {
-        await Promise.all(
-          Array.from(idsToRemove).map((id) =>
-            this.execRunner(
-              'netsh',
-              ['advfirewall', 'firewall', 'delete', 'rule', `name=${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(id)}`],
-              { windowsHide: true }
-            ).catch(() => {})
-          )
-        );
-        await this.execRunner(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            `Get-NetFirewallRule -DisplayName '${LAUNCH_LOCK_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
-          ],
-          { windowsHide: true, timeout: 8000 }
-        ).catch(() => {});
+      const trackedRules: string[] = [];
+      for (const list of this.sealedLaunchLockRules.values()) {
+        trackedRules.push(...list);
       }
-      this.sealedLaunchLockIds.clear();
+      for (const id of knownAppIds) {
+        trackedRules.push(`${LAUNCH_LOCK_PREFIX}${sanitizeRuleKey(id)}`);
+      }
+      if (process.platform === 'win32') {
+        await this.deleteRulesByNames(trackedRules);
+        await this.sweepRulesByPrefix([LAUNCH_LOCK_PREFIX]);
+      }
+      this.sealedLaunchLockRules.clear();
     });
   }
 
-  async sealAutoShieldApps(apps: ProtectedApp[]): Promise<FirewallResult> {
+  async sealAutoShieldApps(
+    apps: ProtectedApp[],
+    liveMatches: ProcessMatch[] = []
+  ): Promise<FirewallResult> {
     return this.enqueue(async () => {
-      const targets = selectAutoShieldTargets(apps);
+      const targets = selectAutoShieldTargets(apps, liveMatches);
       if (process.platform !== 'win32') {
-        this.autoShieldedPaths.clear();
+        this.autoShieldRulesByExe.clear();
         return {
           ok: false,
           active: false,
@@ -214,24 +435,34 @@ export class FirewallManager {
         };
       }
 
-      const targetMap = new Map<string, ProtectedApp>();
-      for (const t of targets) {
-        targetMap.set(t.id, t);
-      }
-
-      for (const prevId of Array.from(this.autoShieldedPaths.keys())) {
-        if (!targetMap.has(prevId)) {
-          const ruleName = `${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(prevId)}`;
-          await this.execRunner(
-            'netsh',
-            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-            { windowsHide: true }
-          ).catch(() => {});
-          this.autoShieldedPaths.delete(prevId);
+      const desiredByExeLower = new Map<string, { appId: string; exePath: string; ruleName: string }>();
+      for (const target of targets) {
+        const safeId = sanitizeRuleKey(target.id);
+        const binaries = collectAppFirewallBinaries(target, liveMatches, { allowNode: true });
+        for (const exePath of binaries) {
+          const lower = exePath.toLowerCase();
+          if (!desiredByExeLower.has(lower)) {
+            desiredByExeLower.set(lower, {
+              appId: target.id,
+              exePath,
+              ruleName: `${AUTO_SHIELD_PREFIX}${safeId}_${hashExePath(exePath)}`,
+            });
+          }
         }
       }
 
-      if (targets.length === 0) {
+      const obsoleteRuleNames: string[] = [];
+      for (const [lower, entry] of Array.from(this.autoShieldRulesByExe.entries())) {
+        if (!desiredByExeLower.has(lower)) {
+          obsoleteRuleNames.push(entry.ruleName);
+          this.autoShieldRulesByExe.delete(lower);
+        }
+      }
+      if (obsoleteRuleNames.length > 0) {
+        await this.deleteRulesByNames(obsoleteRuleNames);
+      }
+
+      if (desiredByExeLower.size === 0) {
         return {
           ok: true,
           active: false,
@@ -239,43 +470,26 @@ export class FirewallManager {
         };
       }
 
-      let failedCount = 0;
-      for (const target of targets) {
-        const exePath = target.executablePath!.trim();
-        if (this.autoShieldedPaths.get(target.id) === exePath) {
-          continue;
-        }
-        const ruleName = `${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(target.id)}`;
-        try {
-          await this.execRunner(
-            'netsh',
-            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-            { windowsHide: true }
-          ).catch(() => {});
-          await this.execRunner(
-            'netsh',
-            [
-              'advfirewall',
-              'firewall',
-              'add',
-              'rule',
-              `name=${ruleName}`,
-              'dir=out',
-              'action=block',
-              `program=${exePath}`,
-              'enable=yes',
-            ],
-            { windowsHide: true }
-          );
-          this.autoShieldedPaths.set(target.id, exePath);
-        } catch {
-          failedCount += 1;
-          this.autoShieldedPaths.delete(target.id);
-        }
-      }
+      const missingEntries = Array.from(desiredByExeLower.entries()).filter(
+        ([lower]) => !this.autoShieldRulesByExe.has(lower)
+      );
 
-      const activeCount = this.autoShieldedPaths.size;
-      if (activeCount === 0 && failedCount > 0) {
+      let failedCount = 0;
+      await Promise.all(
+        missingEntries.map(async ([lower, item]) => {
+          try {
+            await this.addBlockRule(item.ruleName, item.exePath);
+            this.autoShieldRulesByExe.set(lower, item);
+          } catch {
+            failedCount += 1;
+            this.autoShieldRulesByExe.delete(lower);
+          }
+        })
+      );
+
+      const activeAppCount = this.getAutoShieldedAppIds().length;
+      const activeBinCount = this.autoShieldRulesByExe.size;
+      if (activeBinCount === 0 && failedCount > 0) {
         return {
           ok: false,
           active: false,
@@ -284,76 +498,62 @@ export class FirewallManager {
       }
 
       return {
-        ok: activeCount > 0,
-        active: activeCount > 0,
-        message: `已为 ${activeCount} 个海外应用启用 0ms 防火墙断网防呆`,
+        ok: activeBinCount > 0,
+        active: activeBinCount > 0,
+        message: `已为 ${activeAppCount} 个海外应用（${activeBinCount} 个关联进程文件）启用 0ms 防火墙断网防呆`,
       };
     });
   }
 
   async unsealAutoShieldApps(thorough = false): Promise<void> {
     return this.enqueue(async () => {
-      const ids = Array.from(this.autoShieldedPaths.keys());
+      const ruleNames = Array.from(this.autoShieldRulesByExe.values()).map((e) => e.ruleName);
       if (process.platform === 'win32') {
-        await Promise.all(
-          ids.map((id) =>
-            this.execRunner(
-              'netsh',
-              ['advfirewall', 'firewall', 'delete', 'rule', `name=${AUTO_SHIELD_PREFIX}${sanitizeRuleKey(id)}`],
-              { windowsHide: true }
-            ).catch(() => {})
-          )
-        );
-        if (thorough) {
-          await this.execRunner(
-            'powershell.exe',
-            [
-              '-NoProfile',
-              '-Command',
-              `Get-NetFirewallRule -DisplayName '${AUTO_SHIELD_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
-            ],
-            { windowsHide: true, timeout: 8000 }
-          ).catch(() => {});
+        await this.deleteRulesByNames(ruleNames);
+        if (thorough || ruleNames.length > 0) {
+          await this.sweepRulesByPrefix([AUTO_SHIELD_PREFIX]);
         }
       }
-      this.autoShieldedPaths.clear();
+      this.autoShieldRulesByExe.clear();
     });
   }
 
   getAutoShieldedAppIds(): string[] {
-    return Array.from(this.autoShieldedPaths.keys());
+    return Array.from(new Set(Array.from(this.autoShieldRulesByExe.values()).map((e) => e.appId)));
+  }
+
+  hasAutoShieldedExe(exePath: string): boolean {
+    return this.autoShieldRulesByExe.has((exePath || '').trim().toLowerCase());
   }
 
   async cleanupOrphanedSessionRules(): Promise<void> {
     return this.enqueue(async () => {
-      if (process.platform !== 'win32') return;
-      await this.execRunner(
-        'powershell.exe',
-        [
-          '-NoProfile',
-          '-Command',
-          `Get-NetFirewallRule -DisplayName '${RULE_PREFIX}*','${TRIP_RULE_PREFIX}*','${AUTO_SHIELD_PREFIX}*' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue`,
-        ],
-        { windowsHide: true, timeout: 8000 }
-      ).catch(() => {});
+      await this.sweepRulesByPrefix([RULE_PREFIX, TRIP_RULE_PREFIX, AUTO_SHIELD_PREFIX]);
     });
   }
 
   getSealedLaunchLockIds(): string[] {
-    return Array.from(this.sealedLaunchLockIds);
+    return Array.from(this.sealedLaunchLockRules.keys());
   }
 
-  async enableHardLock(apps: ProtectedApp[]): Promise<FirewallResult> {
+  async enableHardLock(
+    apps: ProtectedApp[],
+    liveMatches: ProcessMatch[] = []
+  ): Promise<FirewallResult> {
     return this.enqueue(async () => {
-      const appsWithPath = apps.filter(
-        (a) =>
-          a.region !== 'domestic' &&
-          a.enabled &&
-          a.executablePath &&
-          a.executablePath.trim().length > 0
-      );
+      const enabledApps = apps.filter((a) => a.region !== 'domestic' && a.enabled);
+      const exeEntries: Array<{ appId: string; exePath: string }> = [];
+      const seenExe = new Set<string>();
+      for (const app of enabledApps) {
+        for (const exePath of collectAppFirewallBinaries(app, liveMatches, { allowNode: false })) {
+          const lower = exePath.toLowerCase();
+          if (seenExe.has(lower)) continue;
+          seenExe.add(lower);
+          exeEntries.push({ appId: app.id, exePath });
+        }
+      }
 
-      if (appsWithPath.length === 0) {
+      if (exeEntries.length === 0) {
         return {
           ok: false,
           active: false,
@@ -363,31 +563,30 @@ export class FirewallManager {
 
       if (process.platform === 'win32') {
         await this.disableHardLockUnlocked();
+        const physicalLocalIps = getPhysicalNonTunLocalIps();
+        if (physicalLocalIps.length === 0) {
+          return {
+            ok: false,
+            active: false,
+            message: '未识别到物理直连网卡地址，严格模式改由实时熔断守护',
+          };
+        }
+        const localIpArg = `localip=${physicalLocalIps.join(',')}`;
         try {
-          for (const app of appsWithPath) {
-            const ruleName = `${RULE_PREFIX}${app.id}`;
-            await execFileAsync(
-              'netsh',
-              [
-                'advfirewall',
-                'firewall',
-                'add',
-                'rule',
-                `name=${ruleName}`,
-                'dir=out',
-                'action=block',
-                `program=${app.executablePath}`,
+          await Promise.all(
+            exeEntries.map(async ({ appId, exePath }) => {
+              const ruleName = `${RULE_PREFIX}${sanitizeRuleKey(appId)}_${hashExePath(exePath)}`;
+              await this.addBlockRule(ruleName, exePath, [
+                localIpArg,
                 'remoteip=0.0.0.0-126.255.255.255,128.0.0.0-255.255.255.255',
-                'enable=yes',
-              ],
-              { windowsHide: true }
-            );
-            this.activeRuleNames.push(ruleName);
-          }
+              ]);
+              this.activeRuleNames.push(ruleName);
+            })
+          );
           return {
             ok: true,
             active: true,
-            message: `已为 ${this.activeRuleNames.length} 个应用启用防火墙硬锁`,
+            message: `已为 ${exeEntries.length} 个关联程序启用物理网卡直连硬锁（仅允许走 TUN 隧道）`,
           };
         } catch {
           await this.disableHardLockUnlocked();
@@ -403,48 +602,56 @@ export class FirewallManager {
     });
   }
 
-  async blockAppsOnTrip(apps: ProtectedApp[]): Promise<FirewallResult> {
+  async blockAppsOnTrip(
+    apps: ProtectedApp[],
+    liveMatches: ProcessMatch[] = []
+  ): Promise<FirewallResult> {
     return this.enqueue(async () => {
-      const appsWithPath = apps.filter(
-        (a) =>
-          a.region !== 'domestic' &&
-          a.enabled &&
-          a.executablePath &&
-          a.executablePath.trim().length > 0
-      );
-      if (process.platform !== 'win32' || appsWithPath.length === 0) {
+      if (process.platform !== 'win32') {
         return {
           ok: false,
           active: false,
-          message: '未找到可执行路径或系统不支持防火墙单应用断网',
+          message: '当前系统不支持防火墙单应用断网',
+        };
+      }
+
+      const enabledApps = apps.filter((a) => a.region !== 'domestic' && a.enabled);
+      const exeEntries: Array<{ appId: string; exePath: string }> = [];
+      const seenExe = new Set<string>();
+      const coveredAppIds = new Set<string>();
+
+      for (const app of enabledApps) {
+        const binaries = collectAppFirewallBinaries(app, liveMatches, { allowNode: true });
+        for (const exePath of binaries) {
+          const lower = exePath.toLowerCase();
+          if (seenExe.has(lower)) continue;
+          seenExe.add(lower);
+          exeEntries.push({ appId: app.id, exePath });
+          coveredAppIds.add(app.id);
+        }
+      }
+
+      if (exeEntries.length === 0) {
+        return {
+          ok: false,
+          active: false,
+          message: '未找到可执行路径，将降级为强杀进程树防泄露',
         };
       }
 
       await this.clearTripBlocksUnlocked();
       try {
-        for (const app of appsWithPath) {
-          const ruleName = `${TRIP_RULE_PREFIX}${app.id}`;
-          await execFileAsync(
-            'netsh',
-            [
-              'advfirewall',
-              'firewall',
-              'add',
-              'rule',
-              `name=${ruleName}`,
-              'dir=out',
-              'action=block',
-              `program=${app.executablePath}`,
-              'enable=yes',
-            ],
-            { windowsHide: true }
-          );
-          this.tripRuleNames.push(ruleName);
-        }
+        await Promise.all(
+          exeEntries.map(async ({ appId, exePath }) => {
+            const ruleName = `${TRIP_RULE_PREFIX}${sanitizeRuleKey(appId)}_${hashExePath(exePath)}`;
+            await this.addBlockRule(ruleName, exePath);
+            this.tripRuleNames.push(ruleName);
+          })
+        );
         return {
           ok: true,
           active: true,
-          message: `已通过防火墙切断 ${this.tripRuleNames.length} 个受保护应用联网（未关闭软件窗口）`,
+          message: `已通过防火墙切断 ${coveredAppIds.size} 个受保护应用（共 ${this.tripRuleNames.length} 个主/子进程程序）全部联网`,
         };
       } catch {
         await this.clearTripBlocksUnlocked();
@@ -518,18 +725,12 @@ export class FirewallManager {
   }
 
   private async clearTripBlocksUnlocked(): Promise<void> {
-    if (process.platform === 'win32' && this.tripRuleNames.length > 0) {
-      for (const ruleName of this.tripRuleNames) {
-        try {
-          await execFileAsync(
-            'netsh',
-            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-            { windowsHide: true }
-          );
-        } catch {
-        }
+    if (process.platform === 'win32') {
+      if (this.tripRuleNames.length > 0) {
+        await this.deleteRulesByNames(this.tripRuleNames);
+        this.tripRuleNames = [];
       }
-      this.tripRuleNames = [];
+      await this.sweepRulesByPrefix([TRIP_RULE_PREFIX]);
     }
   }
 
@@ -538,18 +739,12 @@ export class FirewallManager {
   }
 
   private async disableHardLockUnlocked(): Promise<FirewallResult> {
-    if (process.platform === 'win32' && this.activeRuleNames.length > 0) {
-      for (const ruleName of this.activeRuleNames) {
-        try {
-          await execFileAsync(
-            'netsh',
-            ['advfirewall', 'firewall', 'delete', 'rule', `name=${ruleName}`],
-            { windowsHide: true }
-          );
-        } catch {
-        }
+    if (process.platform === 'win32') {
+      if (this.activeRuleNames.length > 0) {
+        await this.deleteRulesByNames(this.activeRuleNames);
+        this.activeRuleNames = [];
       }
-      this.activeRuleNames = [];
+      await this.sweepRulesByPrefix([RULE_PREFIX]);
     }
     await this.clearTripBlocksUnlocked();
     await this.restoreSystemNetworkUnlocked();
