@@ -30,7 +30,7 @@ async function solveProofOfWork(): Promise<string> {
 
 export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange }: Props) {
   const [status, setStatus] = useState<'idle' | 'verifying' | 'verified'>('idle');
-  const webviewRef = useRef<HTMLElement | null>(null);
+  const [manualReload, setManualReload] = useState(0);
   const onTokenChangeRef = useRef(onTokenChange);
   onTokenChangeRef.current = onTokenChange;
 
@@ -44,25 +44,37 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
   }, [resetSignal]);
 
   useEffect(() => {
-    if (!useCloudTurnstile || !webviewRef.current) return;
-    const el = webviewRef.current;
-    const onIpc = (ev: Event & { channel?: string; args?: unknown[] }) => {
-      if (ev.channel !== 'ck-turnstile') return;
-      const payload = (ev.args && ev.args[0]) as { type?: string; token?: string } | undefined;
-      if (!payload) return;
-      if (payload.type === '__CK_TURNSTILE__' && typeof payload.token === 'string' && payload.token.trim()) {
+    if (!useCloudTurnstile || !authConfig?.turnstileVerifyUrl) return;
+    let expectedOrigin = '';
+    try {
+      expectedOrigin = new URL(authConfig.turnstileVerifyUrl).origin;
+    } catch {
+      return;
+    }
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== expectedOrigin) return;
+      const payload = ev.data as { type?: string; token?: string } | null;
+      if (!payload || typeof payload !== 'object') return;
+      if (
+        payload.type === '__CK_TURNSTILE__' &&
+        typeof payload.token === 'string' &&
+        payload.token.trim()
+      ) {
         setStatus('verified');
         onTokenChangeRef.current(payload.token.trim());
-      } else if (payload.type === '__CK_TURNSTILE_EXPIRED__' || payload.type === '__CK_TURNSTILE_ERROR__') {
+      } else if (
+        payload.type === '__CK_TURNSTILE_EXPIRED__' ||
+        payload.type === '__CK_TURNSTILE_ERROR__'
+      ) {
         setStatus('idle');
         onTokenChangeRef.current(null);
       }
     };
-    el.addEventListener('ipc-message', onIpc as EventListener);
+    window.addEventListener('message', onMessage);
     return () => {
-      el.removeEventListener('ipc-message', onIpc as EventListener);
+      window.removeEventListener('message', onMessage);
     };
-  }, [useCloudTurnstile, resetSignal]);
+  }, [useCloudTurnstile, authConfig?.turnstileVerifyUrl, resetSignal]);
 
   const handleLocalVerify = async () => {
     if (status !== 'idle') return;
@@ -83,16 +95,34 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
   if (useCloudTurnstile && authConfig) {
     const src = `${authConfig.turnstileVerifyUrl}?sitekey=${encodeURIComponent(
       authConfig.turnstileSiteKey
-    )}&action=otp_auth`;
+    )}&action=otp_auth&embed=electron_iframe`;
     return (
-      <div className="overflow-hidden rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] dark:border-[#3A3A3C] dark:bg-[#242426]">
-        <webview
-          key={resetSignal}
-          ref={webviewRef as React.RefObject<never>}
-          src={src}
-          preload={authConfig.verifyPreloadUrl}
-          className="h-[68px] w-full"
-        />
+      <div className="space-y-1.5">
+        <div className="overflow-hidden rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] dark:border-[#3A3A3C] dark:bg-[#242426]">
+          <iframe
+            key={`${resetSignal}-${manualReload}`}
+            title="安全人机校验"
+            src={src}
+            className="h-[70px] w-full border-0 bg-transparent"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          />
+        </div>
+        {status !== 'verified' && (
+          <div className="flex items-center justify-between px-1 text-[11px] text-neutral-400">
+            <span>若人机验证长时间未出现，请确认网络畅通后点右侧重试</span>
+            <button
+              type="button"
+              onClick={() => {
+                setStatus('idle');
+                onTokenChangeRef.current(null);
+                setManualReload((v) => v + 1);
+              }}
+              className="font-medium text-[#4285F4] hover:underline dark:text-[#60A5FA]"
+            >
+              刷新验证
+            </button>
+          </div>
+        )}
       </div>
     );
   }

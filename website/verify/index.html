@@ -40,11 +40,15 @@
       const reqId = (params.get('reqId') || '').trim().slice(0, 64);
       const statusEl = document.getElementById('status-msg');
       const targetOrigin = window.location.origin;
+      const embedMode = (params.get('embed') || '').trim();
       const rawParentOrigin = (params.get('parentOrigin') || '').trim();
       const parentPort = /^http:\/\/127\.0\.0\.1:([1-9]\d{0,4})$/.exec(rawParentOrigin);
-      const parentOrigin = parentPort && Number(parentPort[1]) <= 65535
-        ? rawParentOrigin
-        : targetOrigin;
+      const parentOrigin =
+        embedMode === 'electron_iframe'
+          ? '*'
+          : parentPort && Number(parentPort[1]) <= 65535
+          ? rawParentOrigin
+          : targetOrigin;
 
       function emitSignal(payload) {
         const msg = { ...payload, action, reqId };

@@ -931,6 +931,11 @@
           <span>下载 macOS 版</span>
         </a>
       </div>
+      <div style="margin-top:14px;font-size:12px;color:#6e6e73;display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:center;background:rgba(0,0,0,.04);padding:6px 12px;border-radius:999px;">
+        <span>macOS 首次打开若提示「已损坏」：拖入应用程序后终端运行</span>
+        <code style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;color:#1d1d1f;background:rgba(255,255,255,.8);padding:2px 7px;border-radius:6px;">xattr -cr /Applications/CleanKeeper.app</code>
+        <button type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText('xattr -cr /Applications/CleanKeeper.app').then(()=>{this.textContent='已复制';setTimeout(()=>this.textContent='复制命令',1800)})" style="border:none;background:#1d1d1f;color:#fff;font-size:11px;padding:3px 9px;border-radius:999px;cursor:pointer;">复制命令</button>
+      </div>
       <a href="#demo" class="hero-scroll-hint">
         <span>下滑体验实时熔断演示 ↓</span>
       </a>
@@ -1184,6 +1189,9 @@
               下载 macOS 版 (.dmg)
             </a>
           </div>
+          <p style="margin-top:16px;font-size:12px;color:rgba(255,255,255,.68);">
+            macOS 首次打开若提示「已损坏」：拖入应用程序后终端运行 <code style="color:#fff;background:rgba(255,255,255,.12);padding:2px 6px;border-radius:5px;">xattr -cr /Applications/CleanKeeper.app</code> 即可
+          </p>
         </div>
       </div>
     </div>
