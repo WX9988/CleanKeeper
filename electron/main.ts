@@ -850,7 +850,11 @@ if (gotSingleInstanceLock) {
   if (initCfg.policy.autoGuardOnStart && hasSession) {
     setTimeout(() => {
       if (configStore.get().policy.autoGuardOnStart && authStore.getCachedSession()) {
-        void guardEngine.startWatching();
+        void guardEngine.startWatching().then((snap) => {
+          if (snap.status === 'waiting_proxy') {
+            showMainWindow();
+          }
+        });
       }
     }, 800);
   }
