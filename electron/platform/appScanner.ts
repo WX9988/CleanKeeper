@@ -695,6 +695,18 @@ function isExcludedShortcut(name: string, targetPath: string): boolean {
   return false;
 }
 
+function readMacBundleExecutable(appBundlePath: string): string | undefined {
+  try {
+    const plistPath = path.join(appBundlePath, 'Contents', 'Info.plist');
+    if (!fs.existsSync(plistPath)) return undefined;
+    const raw = fs.readFileSync(plistPath, 'utf-8');
+    const m = raw.match(/<key>CFBundleExecutable<\/key>\s*<string>([^<]+)<\/string>/i);
+    if (m && m[1]?.trim()) return m[1].trim();
+  } catch {
+  }
+  return undefined;
+}
+
 function scanMacApplications(): Array<{ name: string; processName: string; path: string }> {
   const dirs = ['/Applications', path.join(os.homedir(), 'Applications')];
   const results: Array<{ name: string; processName: string; path: string }> = [];
@@ -704,12 +716,30 @@ function scanMacApplications(): Array<{ name: string; processName: string; path:
       for (const entry of fs.readdirSync(dir)) {
         if (!entry.endsWith('.app')) continue;
         const appName = entry.replace(/\.app$/i, '');
-        results.push({ name: appName, processName: appName, path: path.join(dir, entry) });
+        if (appName.toLowerCase() === 'cleankeeper') continue;
+        const fullPath = path.join(dir, entry);
+        const execName = readMacBundleExecutable(fullPath) || appName;
+        results.push({ name: appName, processName: execName, path: fullPath });
       }
     } catch {
     }
   }
   return results;
+}
+
+async function getRunningMacAppPaths(): Promise<Set<string>> {
+  const running = new Set<string>();
+  try {
+    const { stdout } = await execFileAsync('ps', ['-axo', 'comm='], {
+      maxBuffer: 4 * 1024 * 1024,
+    });
+    for (const line of stdout.split('\n')) {
+      const m = line.trim().match(/^(\/[^\n]+\.app)\//i);
+      if (m && m[1]) running.add(m[1].toLowerCase());
+    }
+  } catch {
+  }
+  return running;
 }
 
 export async function scanLocalApps(configuredApps: ProtectedApp[] = []): Promise<DiscoveredApp[]> {
@@ -806,22 +836,32 @@ export async function scanLocalApps(configuredApps: ProtectedApp[] = []): Promis
       }
     }
   } else if (process.platform === 'darwin') {
-    const macApps = scanMacApplications();
+    const [macApps, runningBundles] = await Promise.all([
+      Promise.resolve(scanMacApplications()),
+      getRunningMacAppPaths(),
+    ]);
     for (const item of macApps) {
       const lower = item.name.toLowerCase();
-      const matchedKnown = KNOWN_APPS.find((sig) =>
-        sig.macAppNames?.some((m) => m.replace(/\.app$/i, '').toLowerCase() === lower)
+      const matchedKnown = KNOWN_APPS.find(
+        (sig) =>
+          sig.macAppNames?.some((m) => m.replace(/\.app$/i, '').toLowerCase() === lower) ||
+          sig.keywords.some((kw) => lower === kw.toLowerCase())
       );
       if (matchedKnown) {
+        const procNames = Array.from(
+          new Set([...matchedKnown.processNames, item.processName, item.name])
+        );
         discovered.set(matchedKnown.id, {
           id: matchedKnown.id,
           name: matchedKnown.name,
           category: matchedKnown.category,
           region: matchedKnown.region,
-          processNames: matchedKnown.processNames,
+          processNames: procNames,
           executablePath: item.path,
-          isRunning: false,
-          recommended: matchedKnown.region === 'overseas',
+          isRunning: runningBundles.has(item.path.toLowerCase()),
+          recommended:
+            matchedKnown.region === 'overseas' &&
+            (matchedKnown.category === 'ai' || matchedKnown.category === 'dev'),
         });
       }
     }
@@ -945,20 +985,37 @@ async function buildInstalledAppsCatalog(): Promise<DiscoveredApp[]> {
       }
     }
   } else if (process.platform === 'darwin') {
+    const runningBundles = await getRunningMacAppPaths();
     for (const item of scanMacApplications()) {
       const key = item.path.toLowerCase();
       if (byExe.has(key)) continue;
-      const procNames = [item.processName];
+      const lower = item.name.toLowerCase();
+      const matchedKnown = KNOWN_APPS.find(
+        (sig) =>
+          sig.macAppNames?.some((m) => m.replace(/\.app$/i, '').toLowerCase() === lower) ||
+          sig.keywords.some((kw) => lower === kw.toLowerCase())
+      );
+      const procNames = matchedKnown
+        ? Array.from(new Set([...matchedKnown.processNames, item.processName, item.name]))
+        : Array.from(new Set([item.processName, item.name]));
+      const finalName = matchedKnown ? matchedKnown.name : item.name;
+      const id = matchedKnown
+        ? matchedKnown.id
+        : `app-${item.name.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`;
       byExe.set(key, {
         app: {
-          id: `app-${item.processName.toLowerCase().replace(/[^a-z0-9_-]/g, '-')}`,
-          name: item.name,
-          category: 'custom',
-          region: inferAppRegion(item.name, procNames, item.path),
+          id,
+          name: finalName,
+          category: matchedKnown ? matchedKnown.category : 'custom',
+          region: matchedKnown ? matchedKnown.region : inferAppRegion(finalName, procNames, item.path),
           processNames: procNames,
           executablePath: item.path,
-          isRunning: false,
-          recommended: false,
+          isRunning: runningBundles.has(key),
+          recommended: Boolean(
+            matchedKnown &&
+              matchedKnown.region === 'overseas' &&
+              (matchedKnown.category === 'ai' || matchedKnown.category === 'dev')
+          ),
         },
       });
     }

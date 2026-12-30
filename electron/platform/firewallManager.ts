@@ -310,13 +310,25 @@ export class FirewallManager {
     if (app.region === 'domestic') {
       return { ok: false, active: false, message: '免熔断白名单应用不可添加离线锁' };
     }
-    const binaries = collectAppFirewallBinaries(app, [], { allowNode: false });
-    if (binaries.length === 0) {
-      return { ok: false, active: false, message: '请先绑定程序路径 (.exe) 再开启离线断网锁' };
+    const rawPath = (app.executablePath || '').trim();
+    if (!rawPath) {
+      return {
+        ok: false,
+        active: false,
+        message:
+          process.platform === 'darwin'
+            ? '请先绑定应用程序路径 (.app) 再开启离线门禁锁'
+            : '请先绑定程序路径 (.exe) 再开启离线断网锁',
+      };
     }
     if (process.platform !== 'win32') {
       this.sealedLaunchLockRules.set(app.id, []);
-      return { ok: true, active: true, message: '已启用冷启动拦截与安全启动门禁' };
+      return { ok: true, active: true, message: `已为 ${app.name} 启用冷启动拦截与安全启动门禁` };
+    }
+
+    const binaries = collectAppFirewallBinaries(app, [], { allowNode: false });
+    if (binaries.length === 0) {
+      return { ok: false, active: false, message: '请先绑定有效的程序路径 (.exe) 再开启离线断网锁' };
     }
 
     const prevRules = this.sealedLaunchLockRules.get(app.id) || [];

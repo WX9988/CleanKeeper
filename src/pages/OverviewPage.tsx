@@ -575,6 +575,7 @@ export default function OverviewPage({
   const runningGuardedCount = state.activeProcesses.length;
   const localIpv6Count = report?.publicIpv6Addresses?.length ?? 0;
   const ipv6Status = report?.ipv6Status || (localIpv6Count > 0 ? 'proxied' : 'isolated');
+  const isMac = state.platform === 'darwin';
   const tunActive = Boolean(report?.tunActive);
   const onlySystemProxy = !tunActive && report?.proxyAlive === true;
   const localTzShort = (report?.localTimezone || '—').split(' ')[0];
@@ -852,11 +853,17 @@ export default function OverviewPage({
       ],
       steps:
         ipv6Status === 'leaked' || ipv6Status === 'proxied'
-          ? [
-              '按 Win + R 输入 ncpa.cpl 回车，右键正在使用的「以太网 / WLAN」→ 点击「属性」。',
-              '取消勾选「Internet 协议版本 6 (TCP/IPv6)」并点确定，即可彻底消除本机 IPv6 旁路。',
-              '或者在代理客户端（Clash Verge）保持「虚拟网卡模式 (TUN)」常开。',
-            ]
+          ? isMac
+            ? [
+                '打开 macOS「系统设置 → 网络 → Wi-Fi / 以太网 → 详细信息 → TCP/IP」。',
+                '将「配置 IPv6」切换为「仅本地链接」并点好，即可彻底消除本机 IPv6 旁路。',
+                '同时在代理客户端保持「虚拟网卡模式 (TUN)」常开。',
+              ]
+            : [
+                '按 Win + R 输入 ncpa.cpl 回车，右键正在使用的「以太网 / WLAN」→ 点击「属性」。',
+                '取消勾选「Internet 协议版本 6 (TCP/IPv6)」并点确定，即可彻底消除本机 IPv6 旁路。',
+                '或者在代理客户端（Clash Verge）保持「虚拟网卡模式 (TUN)」常开。',
+              ]
           : undefined,
     },
     {
@@ -880,10 +887,15 @@ export default function OverviewPage({
         { label: '识别结果', value: report?.dnsProvider || '—' },
       ],
       steps: report?.dnsLeakWarning
-        ? [
-            '在代理客户端开启「虚拟网卡模式 (TUN)」和「Fake-IP / DNS 接管」。',
-            '将 Windows 网卡的 DNS 改回「自动获取」，不要手动固定 114.114.114.114 或 223.5.5.5。',
-          ]
+        ? isMac
+          ? [
+              '在代理客户端开启「虚拟网卡模式 (TUN)」和「Fake-IP / DNS 接管」。',
+              '打开 macOS「系统设置 → 网络 → 详细信息 → DNS」，移除手动固定的 114.114.114.114 / 223.5.5.5。',
+            ]
+          : [
+              '在代理客户端开启「虚拟网卡模式 (TUN)」和「Fake-IP / DNS 接管」。',
+              '将 Windows 网卡的 DNS 改回「自动获取」，不要手动固定 114.114.114.114 或 223.5.5.5。',
+            ]
         : undefined,
     },
     {
@@ -909,10 +921,15 @@ export default function OverviewPage({
       ],
       steps:
         report?.timezoneMatch === false
-          ? [
-              '打开 Windows「设置 → 时间和语言 → 日期和时间」。',
-              `关闭「自动设置时区」，手动将时区调整为与出口一致的 ${report?.ipTimezone || '目标节点时区'}。`,
-            ]
+          ? isMac
+            ? [
+                '打开 macOS「系统设置 → 通用 → 日期与时间」。',
+                `关闭「自动设定时区」，手动调整为与出口一致的 ${report?.ipTimezone || '目标节点时区'}。`,
+              ]
+            : [
+                '打开 Windows「设置 → 时间和语言 → 日期和时间」。',
+                `关闭「自动设置时区」，手动将时区调整为与出口一致的 ${report?.ipTimezone || '目标节点时区'}。`,
+              ]
           : undefined,
     },
     {

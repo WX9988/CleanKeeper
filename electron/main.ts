@@ -748,7 +748,13 @@ if (gotSingleInstanceLock) {
   guardEngine = new GuardEngine(() => configStore.get());
 
   const initCfg = configStore.get();
-  const isAutoStart = process.argv.includes('--autostart');
+  const loginItemSettings =
+    process.platform === 'darwin' ? app.getLoginItemSettings() : null;
+  const isAutoStart = Boolean(
+    process.argv.includes('--autostart') ||
+      loginItemSettings?.wasOpenedAtLogin ||
+      loginItemSettings?.wasOpenedAsHidden
+  );
   const hasSession = Boolean(authStore.getCachedSession());
   const startHidden = Boolean(isAutoStart && initCfg.policy.silentOnGuard && hasSession);
 

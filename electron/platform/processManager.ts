@@ -60,7 +60,7 @@ async function listAllProcesses(): Promise<RawProcess[]> {
       const ppid = Number(match[2]);
       const commPath = match[3].trim();
       const baseName = commPath.split('/').pop() || commPath;
-      rows.push({ pid, ppid, name: baseName });
+      rows.push({ pid, ppid, name: baseName, executablePath: commPath });
     }
     return rows;
   } catch {
@@ -102,14 +102,19 @@ function buildProtectedSelfPids(allProcs: RawProcess[]): Set<number> {
   return protectedSet;
 }
 
-export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<ProcessMatch[]> {
+export function matchProtectedProcessesFromList(
+  apps: ProtectedApp[],
+  allProcs: RawProcess[],
+  selfProtectedPids: Set<number>,
+  platform: NodeJS.Platform = process.platform
+): ProcessMatch[] {
   const enabledApps = apps.filter(
-    (a) => a.region !== 'domestic' && a.enabled && a.processNames.length > 0
+    (a) =>
+      a.region !== 'domestic' &&
+      a.enabled &&
+      (a.processNames.length > 0 || Boolean(a.executablePath?.trim()))
   );
   if (enabledApps.length === 0) return [];
-
-  const allProcs = await listAllProcesses();
-  const selfProtectedPids = buildProtectedSelfPids(allProcs);
 
   const childrenByParent = new Map<number, RawProcess[]>();
   for (const proc of allProcs) {
@@ -123,13 +128,20 @@ export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<Proc
 
   for (const app of enabledApps) {
     const targetNames = new Set(app.processNames.map(normalizeProcName).filter(Boolean));
-    if (targetNames.size === 0) continue;
+    const appBundlePrefix =
+      platform === 'darwin' && app.executablePath?.trim().toLowerCase().endsWith('.app')
+        ? `${app.executablePath.trim().replace(/\/+$/, '').toLowerCase()}/`
+        : '';
 
     for (const proc of allProcs) {
       if (selfProtectedPids.has(proc.pid)) continue;
       const norm = normalizeProcName(proc.name);
-      if (norm === 'cleankeeper' || norm === 'electron') continue;
-      if (!targetNames.has(norm)) continue;
+      const procPathLower = (proc.executablePath || '').toLowerCase();
+      if (norm === 'cleankeeper' || procPathLower.includes('/cleankeeper.app/')) continue;
+
+      const matchedByBundle = Boolean(appBundlePrefix && procPathLower.startsWith(appBundlePrefix));
+      const matchedByName = norm !== 'electron' && targetNames.has(norm);
+      if (!matchedByBundle && !matchedByName) continue;
 
       if (!seenPids.has(proc.pid)) {
         seenPids.add(proc.pid);
@@ -169,6 +181,12 @@ export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<Proc
   }
 
   return matches;
+}
+
+export async function findProtectedProcesses(apps: ProtectedApp[]): Promise<ProcessMatch[]> {
+  const allProcs = await listAllProcesses();
+  const selfProtectedPids = buildProtectedSelfPids(allProcs);
+  return matchProtectedProcessesFromList(apps, allProcs, selfProtectedPids, process.platform);
 }
 
 export async function terminateProcessMatches(

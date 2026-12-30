@@ -894,7 +894,10 @@ export class GuardEngine extends EventEmitter {
       return {
         ok: false,
         locked: false,
-        message: '请先选择该应用的程序路径 (.exe) 再开启离线断网锁',
+        message:
+          process.platform === 'darwin'
+            ? '请先选择该应用的程序路径 (.app) 再开启离线门禁锁'
+            : '请先选择该应用的程序路径 (.exe) 再开启离线断网锁',
         config: cfg,
         snapshot: this.getSnapshot(),
       };
@@ -1253,7 +1256,7 @@ export class GuardEngine extends EventEmitter {
       if (res.ok) return;
     }
 
-    if (action === 'firewall_block') {
+    if (action === 'firewall_block' && process.platform === 'win32') {
       const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
       this.activeProcesses = liveMatches;
       const res = await this.firewall.blockAppsOnTrip(cfg.apps, liveMatches);

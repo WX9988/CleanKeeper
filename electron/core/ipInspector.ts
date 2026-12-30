@@ -83,7 +83,11 @@ function classifyIpv6Leak(
 const TUN_IFACE_NAME_RE =
   /(tun|utun|wintun|clash|mihomo|meta|sing|flclash|hiddify|nekobox|nekoray|v2ray|xray|surge|shadowrocket|wireguard|wg\d|tailscale|warp|tap|openvpn|tun2socks)/i;
 
-function isTunInterface(name: string, list: os.NetworkInterfaceInfo[]): boolean {
+export function isTunInterface(
+  name: string,
+  list: os.NetworkInterfaceInfo[],
+  platform: NodeJS.Platform = process.platform
+): boolean {
   const nonInternal = list.filter((item) => !item.internal);
   if (nonInternal.length === 0) return false;
   const hasFakeIpRange = nonInternal.some(
@@ -92,8 +96,10 @@ function isTunInterface(name: string, list: os.NetworkInterfaceInfo[]): boolean 
       (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))
   );
   if (hasFakeIpRange) return true;
-  if (process.platform === 'darwin' && /^utun\d+$/i.test(name)) {
-    return nonInternal.some((item) => item.family === 'IPv4');
+  if (platform === 'darwin' && /^utun\d+$/i.test(name)) {
+    return nonInternal.some(
+      (item) => item.family === 'IPv4' && !item.address.startsWith('169.254.')
+    );
   }
   return TUN_IFACE_NAME_RE.test(name);
 }
