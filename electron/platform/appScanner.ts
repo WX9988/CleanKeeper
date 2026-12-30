@@ -16,6 +16,7 @@ interface KnownAppSignature {
   region: AppRegion;
   processNames: string[];
   keywords: string[];
+  appxNames?: string[];
   winCandidatePaths?: () => string[];
   macAppNames?: string[];
 }
@@ -32,11 +33,32 @@ const KNOWN_APPS: KnownAppSignature[] = [
     region: 'overseas',
     processNames: ['Claude', 'claude.exe'],
     keywords: ['claude'],
+    appxNames: ['claude'],
     winCandidatePaths: () => [
       path.join(LOCAL_APP_DATA, 'AnthropicClaude', 'claude.exe'),
       path.join(LOCAL_APP_DATA, 'Programs', 'claude-desktop', 'Claude.exe'),
     ],
     macAppNames: ['Claude.app'],
+  },
+  {
+    id: 'codex',
+    name: 'Codex (OpenAI)',
+    category: 'ai',
+    region: 'overseas',
+    processNames: [
+      'Codex',
+      'Codex.exe',
+      'ChatGPT',
+      'ChatGPT.exe',
+      'codex-windows-sandbox-service.exe',
+      'codex-command-runner.exe',
+    ],
+    keywords: ['codex', 'openai.codex'],
+    appxNames: ['openai.codex'],
+    winCandidatePaths: () => [
+      path.join(LOCAL_APP_DATA, 'Programs', 'Codex', 'Codex.exe'),
+    ],
+    macAppNames: ['Codex.app'],
   },
   {
     id: 'orca',
@@ -70,6 +92,7 @@ const KNOWN_APPS: KnownAppSignature[] = [
     region: 'overseas',
     processNames: ['ChatGPT', 'ChatGPT.exe'],
     keywords: ['chatgpt'],
+    appxNames: ['openai.chatgpt'],
     winCandidatePaths: () => [
       path.join(LOCAL_APP_DATA, 'Programs', 'ChatGPT', 'ChatGPT.exe'),
     ],
@@ -532,6 +555,92 @@ $res | ConvertTo-Json -Compress
   }
 }
 
+interface AppxAppEntry {
+  packageName: string;
+  displayName: string;
+  exePath: string;
+  logoPath?: string;
+}
+
+let appxAppsCache: { items: AppxAppEntry[]; expiresAt: number } | null = null;
+
+async function getAppxAppsWindows(): Promise<AppxAppEntry[]> {
+  if (appxAppsCache && appxAppsCache.expiresAt > Date.now()) {
+    return appxAppsCache.items;
+  }
+  try {
+    const stdout = await runPowerShellUtf8(`
+$pkgs = Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object {
+  -not $_.IsFramework -and
+  $_.InstallLocation -and
+  $_.InstallLocation -notlike '*\\Windows\\SystemApps\\*' -and
+  $_.Name -notmatch '^(Microsoft\\.|MicrosoftWindows\\.|MicrosoftCorporationII\\.|Windows\\.|NcsiUwpApp)'
+}
+$res = foreach ($pkg in $pkgs) {
+  $mf = Join-Path $pkg.InstallLocation 'AppxManifest.xml'
+  if (-not (Test-Path $mf)) { continue }
+  try {
+    [xml]$x = Get-Content $mf -Raw
+    $app0 = @($x.Package.Applications.Application)[0]
+    if (-not $app0 -or -not $app0.Executable) { continue }
+    $relExe = ($app0.Executable -replace '/', '\\')
+    $exe = Join-Path $pkg.InstallLocation $relExe
+    if (-not $exe.EndsWith('.exe', [StringComparison]::OrdinalIgnoreCase)) { continue }
+    if (-not (Test-Path $exe)) { continue }
+    $disp = [string]$app0.VisualElements.DisplayName
+    if (-not $disp -or $disp -like 'ms-resource:*') { $disp = $pkg.Name }
+    $logo = ''
+    foreach ($attr in @($app0.VisualElements.Square44x44Logo, $app0.VisualElements.Square150x150Logo, $app0.VisualElements.Logo)) {
+      if (-not $attr) { continue }
+      $cand = Join-Path $pkg.InstallLocation ($attr -replace '/', '\\')
+      if (Test-Path $cand) { $logo = $cand; break }
+      $candDir = Split-Path $cand -Parent
+      $candBase = [System.IO.Path]::GetFileNameWithoutExtension($cand)
+      if (Test-Path $candDir) {
+        $hit = Get-ChildItem $candDir -Filter "$candBase*.png" -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($hit) { $logo = $hit.FullName; break }
+      }
+    }
+    [PSCustomObject]@{ packageName = $pkg.Name; displayName = $disp; exePath = $exe; logoPath = $logo }
+  } catch {}
+}
+$res | ConvertTo-Json -Compress
+`);
+    if (!stdout) {
+      appxAppsCache = { items: [], expiresAt: Date.now() + 60_000 };
+      return [];
+    }
+    const parsed = JSON.parse(stdout);
+    const list = Array.isArray(parsed) ? parsed : [parsed];
+    const items: AppxAppEntry[] = list
+      .filter((item) => item && item.exePath && fs.existsSync(String(item.exePath)))
+      .map((item) => ({
+        packageName: String(item.packageName || '').trim(),
+        displayName: String(item.displayName || item.packageName || '').trim(),
+        exePath: String(item.exePath).trim(),
+        logoPath:
+          item.logoPath && fs.existsSync(String(item.logoPath))
+            ? String(item.logoPath).trim()
+            : undefined,
+      }));
+    appxAppsCache = { items, expiresAt: Date.now() + 60_000 };
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+function findAppxMatchForKnown(
+  sig: KnownAppSignature,
+  appxApps: AppxAppEntry[]
+): AppxAppEntry | undefined {
+  if (!sig.appxNames || sig.appxNames.length === 0) return undefined;
+  return appxApps.find((entry) => {
+    const pkg = entry.packageName.toLowerCase();
+    return sig.appxNames!.some((a) => pkg === a.toLowerCase() || pkg.startsWith(`${a.toLowerCase()}.`));
+  });
+}
+
 function findRegistryExeForKnown(sig: KnownAppSignature, regApps: RegistryAppEntry[]): string | undefined {
   const match = regApps.find((entry) => {
     const dn = entry.displayName.toLowerCase();
@@ -606,17 +715,25 @@ function scanMacApplications(): Array<{ name: string; processName: string; path:
 export async function scanLocalApps(configuredApps: ProtectedApp[] = []): Promise<DiscoveredApp[]> {
   const discovered = new Map<string, DiscoveredApp>();
 
+  const explicitIcons = new Map<string, string>();
+
   if (process.platform === 'win32') {
-    const [running, regApps] = await Promise.all([
+    const [running, regApps, appxApps] = await Promise.all([
       getRunningAppsWindows(),
       getRegistryAppsWindows(),
+      getAppxAppsWindows(),
     ]);
 
     for (const sig of KNOWN_APPS) {
+      const appxHit = findAppxMatchForKnown(sig, appxApps);
       const candidatePath =
         sig.winCandidatePaths?.().find((p) => fs.existsSync(p)) ||
+        appxHit?.exePath ||
         findRegistryExeForKnown(sig, regApps);
       if (candidatePath) {
+        if (appxHit?.logoPath) {
+          explicitIcons.set(sig.id, appxHit.logoPath);
+        }
         discovered.set(sig.id, {
           id: sig.id,
           name: sig.name,
@@ -713,7 +830,10 @@ export async function scanLocalApps(configuredApps: ProtectedApp[] = []): Promis
   const list = Array.from(discovered.values());
   await Promise.all(
     list.map(async (item) => {
-      item.iconDataUrl = await extractFileIconDataUrl(item.executablePath);
+      item.iconDataUrl = await extractFileIconDataUrl(
+        item.executablePath,
+        explicitIcons.get(item.id)
+      );
     })
   );
 
@@ -742,14 +862,20 @@ async function buildInstalledAppsCatalog(): Promise<DiscoveredApp[]> {
   const byExe = new Map<string, { app: DiscoveredApp; explicitIcon?: string }>();
 
   if (process.platform === 'win32') {
-    const [startMenu, regApps, running] = await Promise.all([
+    const [startMenu, regApps, running, appxApps] = await Promise.all([
       getStartMenuAppsWindows(),
       getRegistryAppsWindows(),
       getRunningAppsWindows(),
+      getAppxAppsWindows(),
     ]);
     const runningSet = new Set(running.map((r) => r.path.toLowerCase()));
 
-    const addCandidate = (name: string, exePath: string, explicitIcon?: string) => {
+    const addCandidate = (
+      name: string,
+      exePath: string,
+      explicitIcon?: string,
+      appxPackageName?: string
+    ) => {
       if (!exePath || !exePath.toLowerCase().endsWith('.exe')) return;
       if (isExcludedShortcut(name, exePath)) return;
       if (!fs.existsSync(exePath)) return;
@@ -761,11 +887,18 @@ async function buildInstalledAppsCatalog(): Promise<DiscoveredApp[]> {
       }
 
       const base = path.basename(exePath, '.exe');
-      const matchedKnown = KNOWN_APPS.find(
-        (sig) =>
-          sig.processNames.some((p) => p.toLowerCase().replace(/\.exe$/i, '') === base.toLowerCase()) ||
-          sig.keywords.some((kw) => name.toLowerCase().includes(kw.toLowerCase()))
-      );
+      const pkgLower = (appxPackageName || '').toLowerCase();
+      const matchedKnown =
+        (pkgLower
+          ? KNOWN_APPS.find((sig) =>
+              sig.appxNames?.some((a) => pkgLower === a.toLowerCase() || pkgLower.startsWith(`${a.toLowerCase()}.`))
+            )
+          : undefined) ||
+        KNOWN_APPS.find(
+          (sig) =>
+            sig.processNames.some((p) => p.toLowerCase().replace(/\.exe$/i, '') === base.toLowerCase()) ||
+            sig.keywords.some((kw) => name.toLowerCase().includes(kw.toLowerCase()))
+        );
       const procNames = matchedKnown ? matchedKnown.processNames : [base, `${base}.exe`];
       const finalName = matchedKnown ? matchedKnown.name : name;
       const id = matchedKnown
@@ -787,6 +920,9 @@ async function buildInstalledAppsCatalog(): Promise<DiscoveredApp[]> {
       });
     };
 
+    for (const appx of appxApps) {
+      addCandidate(appx.displayName, appx.exePath, appx.logoPath, appx.packageName);
+    }
     for (const item of startMenu) {
       addCandidate(item.name, item.target, item.iconLoc);
     }

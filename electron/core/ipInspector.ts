@@ -80,6 +80,24 @@ function classifyIpv6Leak(
   };
 }
 
+const TUN_IFACE_NAME_RE =
+  /(tun|utun|wintun|clash|mihomo|meta|sing|flclash|hiddify|nekobox|nekoray|v2ray|xray|surge|shadowrocket|wireguard|wg\d|tailscale|warp|tap|openvpn|tun2socks)/i;
+
+function isTunInterface(name: string, list: os.NetworkInterfaceInfo[]): boolean {
+  const nonInternal = list.filter((item) => !item.internal);
+  if (nonInternal.length === 0) return false;
+  const hasFakeIpRange = nonInternal.some(
+    (item) =>
+      item.family === 'IPv4' &&
+      (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))
+  );
+  if (hasFakeIpRange) return true;
+  if (process.platform === 'darwin' && /^utun\d+$/i.test(name)) {
+    return nonInternal.some((item) => item.family === 'IPv4');
+  }
+  return TUN_IFACE_NAME_RE.test(name);
+}
+
 function inspectHostNetworkSecurity() {
   const ifaces = os.networkInterfaces();
   const publicIpv6Addresses: string[] = [];
@@ -89,15 +107,12 @@ function inspectHostNetworkSecurity() {
   for (const [name, list] of Object.entries(ifaces)) {
     if (!list) continue;
     let hasActiveAddr = false;
-    if (/(tun|utun|wintun|clash|mihomo|meta|sing|wireguard|wg\d|tailscale|warp|tap)/i.test(name)) {
+    if (isTunInterface(name, list)) {
       tunActive = true;
     }
     for (const item of list) {
       if (item.internal) continue;
       hasActiveAddr = true;
-      if (item.family === 'IPv4' && (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))) {
-        tunActive = true;
-      }
       if (item.family === 'IPv6') {
         const addr = item.address.toLowerCase();
         const isGlobalUnicast = /^[23][0-9a-f]{3}:/.test(addr);
@@ -199,14 +214,8 @@ export function hasActiveTunInterface(): boolean {
   const ifaces = os.networkInterfaces();
   for (const [name, list] of Object.entries(ifaces)) {
     if (!list) continue;
-    if (/(tun|utun|wintun|clash|mihomo|meta|sing|wireguard|wg\d|tailscale|warp|tap)/i.test(name)) {
+    if (isTunInterface(name, list)) {
       return true;
-    }
-    for (const item of list) {
-      if (item.internal) continue;
-      if (item.family === 'IPv4' && (item.address.startsWith('198.18.') || item.address.startsWith('198.19.'))) {
-        return true;
-      }
     }
   }
   return false;
@@ -862,6 +871,14 @@ export async function runIpInspection(
     score -= 45;
     reasons.push(`受限地区 (${countryCode})`);
   }
+  if (!hostSec.tunActive) {
+    score -= 45;
+    reasons.push(
+      proxyAlive === true || systemProxyRoute !== 'DIRECT'
+        ? '仅系统代理未开虚拟网卡 (TUN) · UDP/命令行可能泄露'
+        : '未开启虚拟网卡 (TUN) 模式'
+    );
+  }
   if (ipv6Eval.hasPublicIpv6Leak) {
     score -= 15;
     reasons.push('真实 IPv6 旁路泄露');
@@ -903,7 +920,7 @@ export async function runIpInspection(
   score = Math.max(0, Math.min(100, score));
 
   let verdict: HealthVerdict = 'clean';
-  if (isBlockedRegion || proxyAlive === false || score < 55) {
+  if (isBlockedRegion || !hostSec.tunActive || proxyAlive === false || score < 55) {
     verdict = 'danger';
   } else if (score < 80 || (enforceConsistentExit && !exitConsistent) || dnsLeakWarning) {
     verdict = 'caution';

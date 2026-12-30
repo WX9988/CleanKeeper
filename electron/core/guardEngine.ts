@@ -132,7 +132,8 @@ export class GuardEngine extends EventEmitter {
     return (
       cfg.policy.blockOverseasWhenNoProxy !== false &&
       this.status !== 'watching' &&
-      this.lastReport?.detectedProxyState === 'no_proxy'
+      Boolean(this.lastReport) &&
+      (this.lastReport!.detectedProxyState === 'no_proxy' || !this.lastReport!.tunActive)
     );
   }
 
@@ -496,6 +497,9 @@ export class GuardEngine extends EventEmitter {
       const proxyJustAppeared = Boolean(
         !reportCfIp && this.lastReport?.detectedProxyState === 'no_proxy'
       );
+      const tunStateChanged = Boolean(
+        this.lastReport && hasActiveTunInterface() !== this.lastReport.tunActive
+      );
       const needsTrippedRecoveryCheck =
         this.status === 'tripped' && !this.manualEmergencyTrip && !this.firewall.hasDisabledAdapters();
       this.lastHeartbeatCfIp = newCfIp;
@@ -504,6 +508,7 @@ export class GuardEngine extends EventEmitter {
         heartbeatChanged ||
         differsFromReport ||
         proxyJustAppeared ||
+        tunStateChanged ||
         recoveredFromOffline ||
         proxyRouteChanged ||
         needsTrippedRecoveryCheck
@@ -513,7 +518,9 @@ export class GuardEngine extends EventEmitter {
         const cooledDown =
           this.lastHeartbeatTriggerIp === newCfIp &&
           now - this.lastHeartbeatTriggerAt <
-            (heartbeatChanged || recoveredFromOffline || proxyRouteChanged ? 1200 : 4000);
+            (heartbeatChanged || tunStateChanged || recoveredFromOffline || proxyRouteChanged
+              ? 1200
+              : 4000);
         if (!samePending && !cooledDown) {
           this.lastHeartbeatTriggerIp = newCfIp;
           this.lastHeartbeatTriggerAt = now;
@@ -756,7 +763,7 @@ export class GuardEngine extends EventEmitter {
     const report = await this.runInspectionFn(cfg.policy, false);
     this.lastReport = report;
 
-    if (report.detectedProxyState === 'no_proxy') {
+    if (report.detectedProxyState === 'no_proxy' || !report.tunActive) {
       this.status = 'waiting_proxy';
       this.startedAt = null;
       this.lastTripReason = null;
@@ -765,7 +772,9 @@ export class GuardEngine extends EventEmitter {
       this.startWaitingProxyTimer();
       this.pushEvent(
         'warn',
-        '暂未检测到代理开启，已进入等待代理状态（打开代理后自动开始守护）'
+        report.detectedProxyState === 'no_proxy'
+          ? '暂未检测到代理与虚拟网卡 (TUN) 开启，已进入待命拦截状态（开启后自动进入守护）'
+          : '检测到仅开启系统代理、未开启虚拟网卡 (TUN) · 为防 UDP/命令行泄露暂不放行，开启 TUN 后自动进入守护'
       );
       this.emit('state', this.getSnapshot());
       return this.getSnapshot();
@@ -818,6 +827,19 @@ export class GuardEngine extends EventEmitter {
     }
     await this.syncAutoShield();
     this.emit('state', this.getSnapshot());
+  }
+
+  async syncAfterConfigUpdate(): Promise<void> {
+    const cfg = this.getConfig();
+    if (this.status === 'watching') {
+      if (cfg.policy.mode === 'strict') {
+        await this.firewall.enableHardLock(cfg.apps);
+      } else if (this.firewall.isActive()) {
+        await this.firewall.disableHardLock();
+      }
+    }
+    await this.syncLaunchLocks();
+    await this.refreshProcesses();
   }
 
   async toggleAppLaunchLock(
@@ -1108,6 +1130,11 @@ export class GuardEngine extends EventEmitter {
     const cfg = this.getConfig();
     const proxyMode = cfg.policy.proxyMode || 'rule';
 
+    if (!hasActiveTunInterface()) {
+      await this.trip('检测到虚拟网卡 (TUN) 已关闭 · 仅系统代理存在 UDP/命令行泄露风险，已立即阻断');
+      return;
+    }
+
     if (cfg.policy.watchInterfaceChanges) {
       const currentFp = computeInterfaceFingerprint();
       if (this.baselineIfaceFingerprint && currentFp !== this.baselineIfaceFingerprint) {
@@ -1145,6 +1172,11 @@ export class GuardEngine extends EventEmitter {
     if (!report.defaultIp) return '无法获取公网出口 IP';
     if (report.proxyAlive === false) {
       return `代理端口 ${policy.proxyAddress} 不可达`;
+    }
+    if (!report.tunActive) {
+      return report.proxyAlive === true
+        ? '仅开启系统代理，未开启虚拟网卡 (TUN) · 存在 UDP/命令行直连泄露风险'
+        : '未开启虚拟网卡 (TUN) 模式 · 请先在代理工具中开启虚拟网卡 (TUN)';
     }
     if (policy.lockedIp.trim() && report.defaultIp !== policy.lockedIp.trim()) {
       return `出口 IP 漂移：${policy.lockedIp.trim()} → ${report.defaultIp}`;

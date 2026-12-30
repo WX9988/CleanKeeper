@@ -4,7 +4,7 @@ import { app } from 'electron';
 import { AppRegion, CleanKeeperConfig, ProtectedApp, ProxyMode } from '../types';
 
 const OVERSEAS_PUBLISHERS_RE =
-  /(microsoft|google|apple|adobe|nvidia|intel|amd|vmware|oracle|jetbrains|github|openai|anthropic|claude|cursor|telegram|discord|slack|zoom|notion|figma|spotify|steam|epic|blender|python|node\.?js|git\b|docker|vscode|visual studio|office|msedge|edge|chrome|firefox|opera|brave|clash|flclash|v2ray|sing-box|orca|gemini|grok|chatgpt|comfyui|wallpaper engine|7-zip|media player|k-lite|hp |fujifilm|antigravity)/i;
+  /(microsoft|google|apple|adobe|nvidia|intel|amd|vmware|oracle|jetbrains|github|openai|codex|anthropic|claude|cursor|telegram|discord|slack|zoom|notion|figma|spotify|steam|epic|blender|python|node\.?js|git\b|docker|vscode|visual studio|office|msedge|edge|chrome|firefox|opera|brave|clash|flclash|v2ray|sing-box|orca|gemini|grok|chatgpt|comfyui|wallpaper engine|7-zip|media player|k-lite|hp |fujifilm|antigravity)/i;
 
 const DOMESTIC_APPS_RE =
   /(weixin|wechat|微信|qq|tim|feishu|飞书|dingtalk|dingding|钉钉|wecom|企业微信|douyin|抖音|jianying|剪映|bilibili|哔哩|baidu|百度|netease|cloudmusic|网易|kugou|酷狗|kwmusic|酷我|wps|kingsoft|金山|quark|夸克|taobao|淘宝|jd|京东|xhs|小红书|tencent|wemeet|腾讯|alibaba|aliyun|alipan|adrive|阿里|360|sogou|搜狗|xunlei|迅雷|youdao|有道|doubao|豆包|kimi|yuanbao|元宝|deepseek|trae|kuaishou|快手|iqiyi|爱奇艺|youku|优酷|alipay|支付宝|meituan|美团|todesk|sunlogin|向日葵|boss-zhipin|zhipin|直聘|shadowbot|影刀|huorong|火绒|yuque|语雀|apifox|hbuilder|finalshell|lingxi|灵犀|mumu|ldplayer|雷电|huya|虎牙|douyu|斗鱼|eastmoney|东方财富|ths|同花顺|tdx|通达信|lenovo|联想|huawei|华为|xiaomi|小米|foxmail|weiyun|微云|2345|ludashi|鲁大师|dida|滴答|flomo|mubu|幕布|modao|墨刀|lanhu|蓝湖|jsdesign|即时设计|ximalaya|喜马拉雅|zhihu|知乎|weibo|微博|amap|高德|ctrip|携程|pinduoduo|拼多多|dewu|得物|cainiao|菜鸟|wepe|微pe|图吧|阿杜)/i;
@@ -67,6 +67,22 @@ export const DEFAULT_APPS: ProtectedApp[] = [
     category: 'ai',
     region: 'overseas',
     processNames: ['ChatGPT', 'ChatGPT.exe'],
+    includeProcessTree: true,
+    enabled: false,
+  },
+  {
+    id: 'codex',
+    name: 'Codex (OpenAI)',
+    category: 'ai',
+    region: 'overseas',
+    processNames: [
+      'Codex',
+      'Codex.exe',
+      'ChatGPT',
+      'ChatGPT.exe',
+      'codex-windows-sandbox-service.exe',
+      'codex-command-runner.exe',
+    ],
     includeProcessTree: true,
     enabled: false,
   },

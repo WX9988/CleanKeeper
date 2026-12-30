@@ -304,10 +304,7 @@ function updateTray(snapshot: GuardStateSnapshot) {
             showMainWindow();
             return;
           }
-          const nextSnap = await guardEngine.startWatching();
-          if (nextSnap.status === 'watching' && configStore.get().policy.silentOnGuard) {
-            hideToSilentBackground();
-          }
+          await guardEngine.startWatching();
         }
       },
     },
@@ -410,7 +407,7 @@ function updateTray(snapshot: GuardStateSnapshot) {
       ],
     },
     {
-      label: '启动守护后静默后台运行',
+      label: '开机自动守护时静默到托盘',
       type: 'checkbox',
       checked: Boolean(cfg.policy.silentOnGuard),
       click: () => {
@@ -623,7 +620,7 @@ function registerIpc() {
   ipcMain.handle('ck:saveConfig', (_e, next: CleanKeeperConfig) => {
     const saved = configStore.save(next);
     applyLoginItemSetting(Boolean(saved.policy.autoStartOnLogin));
-    void guardEngine.syncLaunchLocks();
+    void guardEngine.syncAfterConfigUpdate();
     updateTray(guardEngine.getSnapshot());
     return saved;
   });
@@ -631,11 +628,7 @@ function registerIpc() {
   ipcMain.handle('ck:inspectNow', () => guardEngine.inspectNow(true));
   ipcMain.handle('ck:lookupCustomIp', (_e, ip: string) => lookupCustomIp(ip));
   ipcMain.handle('ck:startWatching', async () => {
-    const snap = await guardEngine.startWatching();
-    if (snap.status === 'watching' && configStore.get().policy.silentOnGuard) {
-      hideToSilentBackground();
-    }
-    return snap;
+    return guardEngine.startWatching();
   });
   ipcMain.handle('ck:stopWatching', () => guardEngine.stopWatching());
   ipcMain.handle('ck:hideToBackground', () => {
@@ -834,9 +827,18 @@ if (gotSingleInstanceLock) {
           if (snap.status === 'waiting_proxy') {
             showMainWindow();
             if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
+              const missingTunOnly = Boolean(
+                snap.lastReport &&
+                  snap.lastReport.detectedProxyState !== 'no_proxy' &&
+                  !snap.lastReport.tunActive
+              );
               new Notification({
-                title: 'CleanKeeper 提醒：请先开启代理',
-                body: '暂未检测到代理网络，请先打开您的代理工具后再使用 AI 软件',
+                title: missingTunOnly
+                  ? 'CleanKeeper 提醒：请开启虚拟网卡 (TUN)'
+                  : 'CleanKeeper 提醒：请先开启代理与虚拟网卡 (TUN)',
+                body: missingTunOnly
+                  ? '检测到仅开启系统代理，UDP/命令行存在泄露风险，请开启虚拟网卡 (TUN) 后再使用 AI 软件'
+                  : '暂未检测到代理与虚拟网卡 (TUN)，请先开启后再使用 AI 软件',
               }).show();
             }
           }
@@ -849,7 +851,7 @@ if (gotSingleInstanceLock) {
     void (async () => {
       try {
         const currentCfg = configStore.get();
-        const defaultAutoBackfillIds = new Set(['claude-desktop', 'orca', 'cursor', 'chatgpt']);
+        const defaultAutoBackfillIds = new Set(['claude-desktop', 'codex', 'orca', 'cursor', 'chatgpt']);
         const needsBackfill = currentCfg.apps.some(
           (a) =>
             a.region !== 'domestic' &&

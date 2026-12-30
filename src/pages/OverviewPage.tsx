@@ -575,8 +575,8 @@ export default function OverviewPage({
   const runningGuardedCount = state.activeProcesses.length;
   const localIpv6Count = report?.publicIpv6Addresses?.length ?? 0;
   const ipv6Status = report?.ipv6Status || (localIpv6Count > 0 ? 'proxied' : 'isolated');
-  const tunOrProxyOk =
-    report?.proxyAlive === true || (report?.proxyAlive === null && Boolean(report?.tunActive));
+  const tunActive = Boolean(report?.tunActive);
+  const onlySystemProxy = !tunActive && report?.proxyAlive === true;
   const localTzShort = (report?.localTimezone || '—').split(' ')[0];
   const localTzUtc =
     report?.localTimezone.match(/\((UTC[^)]+)\)/)?.[1] || localTzShort;
@@ -710,55 +710,59 @@ export default function OverviewPage({
     {
       key: 'tunnel',
       title: '零直连隧道',
-      tip: '监测虚拟网卡 TUN 或本地代理端口在线状态，防止掉线回落直连',
+      tip: '强制校验虚拟网卡 (TUN) 全局接管，彻底杜绝仅开系统代理时的 UDP/命令行泄露',
       icon: <Network className="h-3.5 w-3.5" />,
-      iconBg: 'bg-[#ECFEFF] text-[#0891B2] dark:bg-[#123138]',
-      tone: report?.proxyAlive === false ? 'red' : tunOrProxyOk ? 'green' : 'amber',
+      iconBg:
+        !tunActive || report?.proxyAlive === false
+          ? 'bg-[#FEF2F2] text-[#FF3B30] dark:bg-[#3a1d1c]'
+          : 'bg-[#ECFEFF] text-[#0891B2] dark:bg-[#123138]',
+      tone: report?.proxyAlive === false || !tunActive ? 'red' : 'green',
       badge:
         report?.proxyAlive === false
           ? '已断开'
-          : report?.proxyAlive === true
-          ? '端口在线'
-          : report?.tunActive
+          : tunActive
           ? 'TUN 接管'
-          : '常规路由',
-      value: config.policy.proxyAddress || (report?.tunActive ? '虚拟网卡隧道' : '系统路由'),
-      sub: 'Fail-Closed 零回落',
-      adviceLevel:
-        report?.proxyAlive === false ? 'action' : tunOrProxyOk ? 'ok' : 'optional',
+          : onlySystemProxy
+          ? '仅系统代理'
+          : '未开 TUN',
+      value: tunActive
+        ? config.policy.proxyAddress || '虚拟网卡隧道'
+        : onlySystemProxy
+        ? '仅系统代理 · 不达标'
+        : '未检测到虚拟网卡',
+      sub: tunActive ? 'Fail-Closed 零回落' : 'UDP/命令行可能泄露 · 必须开 TUN',
+      adviceLevel: report?.proxyAlive === false || !tunActive ? 'action' : 'ok',
       adviceTitle:
         report?.proxyAlive === false
           ? '建议立即调整：本地代理端口已断开'
-          : tunOrProxyOk
-          ? '无需调整：流量已由代理隧道安全接管'
-          : '建议优化：未检测到虚拟网卡 TUN 或代理端口监听',
+          : tunActive
+          ? '无需调整：流量已由虚拟网卡 (TUN) 安全接管'
+          : onlySystemProxy
+          ? '必须立即调整：当前仅开启系统代理，未开启虚拟网卡 (TUN)！'
+          : '必须立即调整：未检测到虚拟网卡 (TUN) 接管',
       explanation:
-        '仅依靠系统代理设置容易被命令行工具或底层库绕过直连。开启虚拟网卡（TUN）模式或绑定代理端口探活，才能保证代理一停、业务立断。',
+        '仅依靠系统代理无法接管 UDP（WebRTC / QUIC）及命令行 / 底层沙盒流量，存在真实的国内 IP 泄露与封号风险。CleanKeeper 执行零妥协标准：必须开启代理工具的「虚拟网卡 (TUN) 模式」才允许放行守护。',
       facts: [
-        { label: '虚拟网卡 (TUN)', value: report?.tunActive ? '已检测到 TUN 接管' : '未检测到' },
+        {
+          label: '虚拟网卡 (TUN)',
+          value: tunActive ? '已检测到 TUN 接管（达标）' : '未开启（不达标 · 禁止放行）',
+        },
         {
           label: '监听代理端口',
-          value: config.policy.proxyAddress || '未指定（按 TUN 自动接管）',
+          value:
+            config.policy.proxyAddress ||
+            (onlySystemProxy ? '仅系统代理在线（需同时开启 TUN）' : '未指定（按 TUN 自动接管）'),
         },
       ],
       steps:
         report?.proxyAlive === false
-          ? ['请检查 Clash / v2ray 等代理客户端是否崩溃或退出，重启后点击「体检」。']
-          : !tunOrProxyOk
+          ? ['请检查代理客户端是否崩溃或退出，重启并开启「虚拟网卡模式 (TUN)」后点击「体检」。']
+          : !tunActive
           ? [
-              '建议在代理软件中开启「虚拟网卡模式 (TUN)」。',
-              '或在「软件设置」填入本地代理端口（如 127.0.0.1:7897），实现 1.5 秒端口掉线熔断。',
+              '打开您的代理客户端，立即开启「虚拟网卡模式 (TUN)」并确保已连接海外节点。',
+              '开启后无需手动重启，CleanKeeper 将在几秒内自动识别达标并切回绿色守护。',
             ]
           : undefined,
-      actionButton: !tunOrProxyOk
-        ? {
-            label: '前往配置代理端口',
-            onClick: () => {
-              setSelectedDefenseKey(null);
-              onOpenSettings();
-            },
-          }
-        : undefined,
     },
     {
       key: 'nic-watch',

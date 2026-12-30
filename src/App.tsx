@@ -119,6 +119,7 @@ export default function App() {
   const [closeConfirmPayload, setCloseConfirmPayload] = useState<CloseRequestPayload | null>(null);
   const [closeActionBusy, setCloseActionBusy] = useState(false);
   const [showNoProxyModal, setShowNoProxyModal] = useState(false);
+  const [showPauseConfirm, setShowPauseConfirm] = useState(false);
   const waitingProxyPromptedRef = useRef(false);
 
   useEffect(() => {
@@ -237,9 +238,14 @@ export default function App() {
   };
 
   const handleToggleGuard = async () => {
+    if (state.status === 'watching') {
+      void window.cleanKeeper.refreshProcesses();
+      setShowPauseConfirm(true);
+      return;
+    }
     setToggling(true);
     try {
-      if (state.status === 'watching' || state.status === 'waiting_proxy') {
+      if (state.status === 'waiting_proxy') {
         await window.cleanKeeper.stopWatching();
         setShowNoProxyModal(false);
       } else {
@@ -249,6 +255,17 @@ export default function App() {
           setShowNoProxyModal(true);
         }
       }
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const confirmPauseGuard = async () => {
+    if (toggling) return;
+    setToggling(true);
+    try {
+      await window.cleanKeeper.stopWatching();
+      setShowPauseConfirm(false);
     } finally {
       setToggling(false);
     }
@@ -374,9 +391,15 @@ export default function App() {
   const isWatching = state.status === 'watching';
   const isWaitingProxy = state.status === 'waiting_proxy';
   const isTripped = state.status === 'tripped';
+  const isMissingTunOnly = Boolean(
+    state.lastReport &&
+      state.lastReport.detectedProxyState !== 'no_proxy' &&
+      !state.lastReport.tunActive
+  );
   const closeEffectiveProxyState =
     state.lastReport?.detectedProxyState || closeConfirmPayload?.detectedProxyState || 'unknown';
-  const isCloseNoProxy = closeEffectiveProxyState === 'no_proxy';
+  const isCloseNoProxy =
+    closeEffectiveProxyState === 'no_proxy' || state.lastReport?.tunActive === false;
   const proxyMode = config.policy.proxyMode || 'rule';
   const lockedIpTrimmed = config.policy.lockedIp.trim();
   const currentExitIp = state.lastReport?.defaultIp?.trim() || '';
@@ -597,17 +620,29 @@ export default function App() {
         </header>
 
         {isWaitingProxy && !isTripped && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF9500]/25 bg-[#FF9500]/10 px-7 py-2.5 text-xs font-medium text-[#9A5B00] dark:border-[#FF9F0A]/30 dark:bg-[#FF9F0A]/12 dark:text-[#FFB340]">
+          <div
+            className={`flex flex-wrap items-center justify-between gap-2 border-b px-7 py-2.5 text-xs font-medium ${
+              isMissingTunOnly
+                ? 'border-[#FF3B30]/25 bg-[#FF3B30]/10 text-[#d72b22] dark:border-[#FF453A]/30 dark:bg-[#FF453A]/12 dark:text-[#FF6961]'
+                : 'border-[#FF9500]/25 bg-[#FF9500]/10 text-[#9A5B00] dark:border-[#FF9F0A]/30 dark:bg-[#FF9F0A]/12 dark:text-[#FFB340]'
+            }`}
+          >
             <div className="flex items-center gap-2">
-              <Clock className="h-4 w-4 shrink-0" />
+              {isMissingTunOnly ? (
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+              ) : (
+                <Clock className="h-4 w-4 shrink-0" />
+              )}
               <span>
-                暂未检测到代理开启 · 请先开启您的代理工具后再使用 AI 软件（
+                {isMissingTunOnly
+                  ? '仅检测到系统代理，未开启虚拟网卡 (TUN) · UDP/命令行存在泄露风险，暂不放行守护（'
+                  : '暂未检测到代理与虚拟网卡 (TUN) · 请先开启代理并启用虚拟网卡 (TUN) 后再使用 AI 软件（'}
                 {config.policy.blockOverseasWhenNoProxy !== false
                   ? state.isAdminPrivileged
                     ? '已启用 0ms 防火墙断网防呆'
                     : '已启用 500ms 进程拦截防呆'
                   : '未开启自动防呆'}
-                ，打开代理后自动进入守护）
+                ，开启 TUN 后自动进入守护）
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -615,7 +650,11 @@ export default function App() {
                 type="button"
                 disabled={checking}
                 onClick={() => void handleInspect()}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#FF9500] px-3 py-1 text-xs font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-1 text-xs font-medium text-white disabled:opacity-60 ${
+                  isMissingTunOnly
+                    ? 'bg-[#FF3B30] hover:bg-[#e03228]'
+                    : 'bg-[#FF9500] hover:bg-[#e58600]'
+                }`}
               >
                 <RefreshCw className={`h-3 w-3 ${checking ? 'animate-spin' : ''}`} />
                 <span>{checking ? '检测中...' : '已开启，立即检测'}</span>
@@ -624,7 +663,11 @@ export default function App() {
                 type="button"
                 disabled={toggling}
                 onClick={() => void handleToggleGuard()}
-                className="rounded-lg border border-[#FF9500]/40 bg-white/85 px-2.5 py-1 text-xs font-medium text-[#9A5B00] hover:bg-white disabled:opacity-60 dark:bg-[#242426] dark:text-[#FFB340]"
+                className={`rounded-lg border bg-white/85 px-2.5 py-1 text-xs font-medium hover:bg-white disabled:opacity-60 dark:bg-[#242426] ${
+                  isMissingTunOnly
+                    ? 'border-[#FF3B30]/40 text-[#d72b22] dark:text-[#FF6961]'
+                    : 'border-[#FF9500]/40 text-[#9A5B00] dark:text-[#FFB340]'
+                }`}
               >
                 停止等待
               </button>
@@ -1082,9 +1125,11 @@ export default function App() {
         </div>
       )}
 
-      {showNoProxyModal && (
+      {showPauseConfirm && (
         <div
-          onClick={() => setShowNoProxyModal(false)}
+          onClick={() => {
+            if (!toggling) setShowPauseConfirm(false);
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
         >
           <div
@@ -1094,14 +1139,107 @@ export default function App() {
             <div className="mb-3 flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF9500]/14 text-[#b86200] dark:text-[#FFB340]">
-                  <Clock className="h-4 w-4" />
+                  <AlertTriangle className="h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
-                    请先开启代理，再使用 AI 软件
+                    确认暂停网络守护？
                   </h3>
                   <p className="text-[11px] text-neutral-400">
-                    暂未检测到代理网络 · 打开任意代理工具后将自动进入守护
+                    暂停后将停止实时监测代理断线与虚拟网卡 (TUN) 状态
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={() => setShowPauseConfirm(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 disabled:opacity-40 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
+              暂停期间，如果虚拟网卡 (TUN) 意外关闭、代理掉线或出口 IP 漂移，CleanKeeper 将
+              <strong className="font-semibold">不会自动阻断海外 AI 软件</strong>
+              ，请注意保持代理与 TUN 稳定。
+            </div>
+
+            {runningProtectedAppNames.length > 0 && (
+              <div className="mb-5 rounded-xl border border-[#ECECF0] bg-[#FAFBFD] px-3.5 py-2.5 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+                <div className="mb-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  当前正在运行的受保护海外应用：
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {runningProtectedAppNames.map((name) => (
+                    <span
+                      key={name}
+                      className="inline-flex items-center rounded-md border border-[#FF9500]/30 bg-[#FF9500]/10 px-2 py-0.5 text-[11px] font-medium text-[#b86200] dark:text-[#FFB340]"
+                    >
+                      {name}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={() => void confirmPauseGuard()}
+                className="rounded-xl border border-[#FF3B30]/35 bg-white px-3.5 py-2 text-xs font-medium text-[#d72b22] transition-colors hover:bg-[#FF3B30]/8 disabled:opacity-50 dark:border-[#FF453A]/40 dark:bg-[#1C1C1E] dark:text-[#FF6961]"
+              >
+                {toggling ? '暂停中...' : '确认暂停守护'}
+              </button>
+              <button
+                type="button"
+                disabled={toggling}
+                onClick={() => setShowPauseConfirm(false)}
+                className="rounded-xl bg-[#34C759] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#2fb851] disabled:opacity-60"
+              >
+                继续保持守护
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showNoProxyModal && (
+        <div
+          onClick={() => setShowNoProxyModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-[440px] overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white p-6 shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="mb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span
+                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                    isMissingTunOnly
+                      ? 'bg-[#FF3B30]/12 text-[#FF3B30]'
+                      : 'bg-[#FF9500]/14 text-[#b86200] dark:text-[#FFB340]'
+                  }`}
+                >
+                  {isMissingTunOnly ? (
+                    <AlertTriangle className="h-4 w-4" />
+                  ) : (
+                    <Clock className="h-4 w-4" />
+                  )}
+                </span>
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    {isMissingTunOnly
+                      ? '未开启虚拟网卡 (TUN)，暂不放行'
+                      : '请先开启代理与虚拟网卡 (TUN)，再使用 AI 软件'}
+                  </h3>
+                  <p className="text-[11px] text-neutral-400">
+                    {isMissingTunOnly
+                      ? '仅开系统代理无法拦截 UDP/命令行直连泄露 · 必须开启 TUN'
+                      : '暂未检测到代理与虚拟网卡 (TUN) · 开启达标后将自动进入守护'}
                   </p>
                 </div>
               </div>
@@ -1114,13 +1252,21 @@ export default function App() {
               </button>
             </div>
 
-            <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
-              CleanKeeper 已就绪待命。请先手动打开您的代理工具并连接海外节点，再启动 Claude、Cursor 等 AI 软件；代理开启后本提示会自动关闭并切换为实时守护。
+            <div
+              className={`mb-5 rounded-xl px-3.5 py-3 text-xs leading-relaxed ${
+                isMissingTunOnly
+                  ? 'bg-[#FF3B30]/8 text-[#c92a22] dark:bg-[#FF453A]/12 dark:text-[#FF6961]'
+                  : 'bg-[#FF9500]/10 text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]'
+              }`}
+            >
+              {isMissingTunOnly
+                ? '检测到您当前仅开启了系统代理，但未启用「虚拟网卡 (TUN) 模式」。仅靠系统代理时 UDP/WebRTC 与命令行仍会直连国内触发平台风控，CleanKeeper 强制要求开启虚拟网卡 (TUN) 后才放行守护。'
+                : 'CleanKeeper 已就绪待命。请先手动打开您的代理工具、连接海外节点并开启「虚拟网卡 (TUN) 模式」，再启动 Claude、Codex、Cursor 等 AI 软件；开启达标后本提示会自动关闭并切换为实时守护。'}
               {config.policy.blockOverseasWhenNoProxy !== false && (
                 <div className="mt-1.5 text-[11px] opacity-90">
                   待命期间已自动启用
                   {state.isAdminPrivileged ? ' 0ms 防火墙断网防呆' : ' 500ms 进程拦截防呆'}
-                  ，防止误开海外 AI 软件导致国内直连。
+                  ，防止未达标前误开海外 AI 软件导致直连。
                 </div>
               )}
             </div>
@@ -1165,7 +1311,11 @@ export default function App() {
                 </span>
                 <div>
                   <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
-                    {isCloseNoProxy ? '暂未开启代理，守护尚未启动' : '您当前未开启网络守护'}
+                    {isCloseNoProxy
+                      ? isMissingTunOnly
+                        ? '未开启虚拟网卡 (TUN)，守护尚未启动'
+                        : '暂未开启代理与 TUN，守护尚未启动'
+                      : '您当前未开启网络守护'}
                   </h3>
                   <p className="text-[11px] text-neutral-400">
                     关闭窗口前请确认您的守护与退出方式
@@ -1185,9 +1335,11 @@ export default function App() {
             <div className="mb-5 rounded-xl bg-[#FF9500]/10 px-3.5 py-3 text-xs leading-relaxed text-[#9A5B00] dark:bg-[#FF9F0A]/12 dark:text-[#FFD60A]">
               {isCloseNoProxy ? (
                 <>
-                  当前暂未检测到代理网络，隐藏或退出后 CleanKeeper 不会拦截直连风险，
-                  <strong className="font-semibold">请先开启您的代理工具后再使用海外 AI 软件</strong>
-                  ，以免国内直连触发风控。
+                  当前未达到零泄露标准（需开启代理与虚拟网卡 TUN），隐藏或退出后 CleanKeeper 不会拦截直连风险，
+                  <strong className="font-semibold">
+                    请先开启代理与虚拟网卡 (TUN) 后再使用海外 AI 软件
+                  </strong>
+                  ，以免国内直连或 UDP 泄露触发风控。
                 </>
               ) : (
                 <>

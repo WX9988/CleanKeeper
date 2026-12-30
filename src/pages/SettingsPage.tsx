@@ -428,10 +428,10 @@ export default function SettingsPage({
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-neutral-900 dark:text-white">
-                  未开代理时自动防呆拦截海外软件
+                  未达标时自动防呆拦截海外软件
                 </span>
                 <InfoTip
-                  text="仅在检测到未开代理 / 出口在国内时生效；Windows 管理员自动启用 0ms 防火墙首包阻断，非管理员或 macOS 使用 500ms 进程拦截；绝不拦截微信等国内软件与浏览器，也不影响规则分流"
+                  text="检测到未开代理、出口在国内或未开启虚拟网卡 (TUN) 时自动生效；Windows 管理员启用 0ms 防火墙首包阻断，非管理员或 macOS 使用 500ms 进程拦截；绝不拦截微信等国内软件与浏览器，也不影响开启 TUN 后的规则分流"
                   align="left"
                 />
               </div>
@@ -449,7 +449,7 @@ export default function SettingsPage({
               />
             </div>
             <div className="mt-2 text-[11px] text-neutral-500 dark:text-neutral-400">
-              仅在检测到未开代理 / 出口在国内时生效；Windows 管理员自动启用 0ms 防火墙首包阻断，非管理员或 macOS 使用 500ms 进程拦截；绝不拦截微信等国内软件与浏览器，也不影响规则分流
+              未开代理、出口在国内或未开启虚拟网卡 (TUN) 时自动生效；Windows 管理员自动启用 0ms 防火墙首包阻断，绝不拦截微信等国内软件与浏览器，也不影响开启 TUN 后的规则分流
             </div>
           </div>
 
@@ -457,10 +457,10 @@ export default function SettingsPage({
             <div className="flex items-center justify-between gap-4">
               <div className="flex items-center gap-1.5">
                 <span className="text-sm font-medium text-neutral-900 dark:text-white">
-                  启动守护后静默后台运行
+                  开机自动守护时静默到后台托盘
                 </span>
                 <InfoTip
-                  text="手动点击启动守护或开机自启后自动隐藏至后台托盘（macOS 隐藏程序坞图标），右键托盘可随时查看状态、改设置或唤回主界面"
+                  text="仅在开机自启且网络与虚拟网卡 (TUN) 均达标时自动隐藏至后台托盘；手动点击「启动守护」会留在主界面方便确认绿灯，随时可点右上角「静默」隐藏"
                   align="left"
                 />
               </div>
