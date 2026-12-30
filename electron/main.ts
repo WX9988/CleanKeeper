@@ -910,7 +910,7 @@ app.on('before-quit', (event) => {
   event.preventDefault();
   quitCleanupDone = true;
   const cleanup = guardEngine.cleanupOnQuit().catch(() => {});
-  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 4500));
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 8000));
   void Promise.race([cleanup, timeout]).finally(() => {
     guardEngine?.dispose();
     app.quit();

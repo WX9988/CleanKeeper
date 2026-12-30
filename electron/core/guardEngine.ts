@@ -90,6 +90,7 @@ export class GuardEngine extends EventEmitter {
   private inspectionSeq = 0;
   private heartbeatInFlight = false;
   private windowVisible = false;
+  private disposed = false;
   private lastHeartbeatCfIp: string | null = null;
   private lastHeartbeatTriggerIp: string | null = null;
   private lastHeartbeatTriggerAt = 0;
@@ -128,6 +129,7 @@ export class GuardEngine extends EventEmitter {
   }
 
   shouldAutoShieldNow(): boolean {
+    if (this.disposed) return false;
     const cfg = this.getConfig();
     return (
       cfg.policy.blockOverseasWhenNoProxy !== false &&
@@ -185,10 +187,10 @@ export class GuardEngine extends EventEmitter {
         const hasUnshieldedExe = matches.some(
           (m) =>
             m.executablePath &&
-            isSafeToBlockExe(m.executablePath, { allowNode: true }) &&
+            isSafeToBlockExe(m.executablePath, { allowNode: m.appId === 'claude-code' }) &&
             !this.firewall.hasAutoShieldedExe(m.executablePath)
         );
-        if (hasUnshieldedExe) {
+        if (hasUnshieldedExe && !this.disposed) {
           await this.firewall.sealAutoShieldApps(cfg.apps, matches);
         }
       }
@@ -242,13 +244,16 @@ export class GuardEngine extends EventEmitter {
   }
 
   async syncAutoShield(): Promise<void> {
+    if (this.disposed) return;
     if (this.shouldAutoShieldNow()) {
       if (!this.adminChecked) {
         await this.refreshAdminPrivilege();
       }
+      if (this.disposed || !this.shouldAutoShieldNow()) return;
       if (process.platform === 'win32' && this.isAdminPrivileged) {
         const cfg = this.getConfig();
         const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+        if (this.disposed || !this.shouldAutoShieldNow()) return;
         await this.firewall.sealAutoShieldApps(cfg.apps, liveMatches);
       } else if (this.firewall.getAutoShieldedAppIds().length > 0) {
         await this.firewall.unsealAutoShieldApps(false);
@@ -378,6 +383,7 @@ export class GuardEngine extends EventEmitter {
   }
 
   dispose() {
+    this.disposed = true;
     this.stopTimers();
     this.stopAutoShieldWatchdog();
     this.stopLiveInspectTimer();
@@ -392,6 +398,7 @@ export class GuardEngine extends EventEmitter {
   }
 
   async cleanupOnQuit(): Promise<void> {
+    this.disposed = true;
     this.stopTimers();
     this.stopAutoShieldWatchdog();
     this.stopLiveInspectTimer();
@@ -403,15 +410,12 @@ export class GuardEngine extends EventEmitter {
       clearInterval(this.idleLockTimer);
       this.idleLockTimer = null;
     }
-    if (this.firewall.isActive()) {
-      await this.firewall.disableHardLock().catch(() => {});
-    }
     this.status = 'idle';
     this.startedAt = null;
     this.lastTripReason = null;
     this.autoShieldActive = false;
     this.autoShieldNotifiedPids.clear();
-    await this.firewall.unsealAutoShieldApps(true).catch(() => {});
+    await this.firewall.cleanupAllSessionRulesOnQuit().catch(() => {});
     await this.firewall.sealAllLaunchLocks(this.getConfig().apps).catch(() => {});
   }
 
@@ -613,7 +617,7 @@ export class GuardEngine extends EventEmitter {
       const cfg = this.getConfig();
       const prevReport = this.lastReport;
       const report = await this.runInspectionFn(cfg.policy, forceRefresh);
-      if (seq !== this.inspectionSeq) {
+      if (this.disposed || seq !== this.inspectionSeq) {
         return this.lastReport || report;
       }
       if (report.defaultIp) {

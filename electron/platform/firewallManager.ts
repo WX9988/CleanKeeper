@@ -438,7 +438,9 @@ export class FirewallManager {
       const desiredByExeLower = new Map<string, { appId: string; exePath: string; ruleName: string }>();
       for (const target of targets) {
         const safeId = sanitizeRuleKey(target.id);
-        const binaries = collectAppFirewallBinaries(target, liveMatches, { allowNode: true });
+        const binaries = collectAppFirewallBinaries(target, liveMatches, {
+          allowNode: target.id === 'claude-code',
+        });
         for (const exePath of binaries) {
           const lower = exePath.toLowerCase();
           if (!desiredByExeLower.has(lower)) {
@@ -621,7 +623,9 @@ export class FirewallManager {
       const coveredAppIds = new Set<string>();
 
       for (const app of enabledApps) {
-        const binaries = collectAppFirewallBinaries(app, liveMatches, { allowNode: true });
+        const binaries = collectAppFirewallBinaries(app, liveMatches, {
+          allowNode: app.id === 'claude-code',
+        });
         for (const exePath of binaries) {
           const lower = exePath.toLowerCase();
           if (seenExe.has(lower)) continue;
@@ -738,15 +742,28 @@ export class FirewallManager {
     return this.enqueue(() => this.disableHardLockUnlocked());
   }
 
+  async cleanupAllSessionRulesOnQuit(): Promise<void> {
+    return this.enqueue(async () => {
+      this.activeRuleNames = [];
+      this.tripRuleNames = [];
+      this.autoShieldRulesByExe.clear();
+      if (process.platform === 'win32') {
+        await this.sweepRulesByPrefix([RULE_PREFIX, TRIP_RULE_PREFIX, AUTO_SHIELD_PREFIX]);
+      }
+      await this.restoreSystemNetworkUnlocked();
+    });
+  }
+
   private async disableHardLockUnlocked(): Promise<FirewallResult> {
     if (process.platform === 'win32') {
-      if (this.activeRuleNames.length > 0) {
-        await this.deleteRulesByNames(this.activeRuleNames);
-        this.activeRuleNames = [];
+      const toDelete = [...this.activeRuleNames, ...this.tripRuleNames];
+      this.activeRuleNames = [];
+      this.tripRuleNames = [];
+      if (toDelete.length > 0) {
+        await this.deleteRulesByNames(toDelete);
       }
-      await this.sweepRulesByPrefix([RULE_PREFIX]);
+      await this.sweepRulesByPrefix([RULE_PREFIX, TRIP_RULE_PREFIX]);
     }
-    await this.clearTripBlocksUnlocked();
     await this.restoreSystemNetworkUnlocked();
     return { ok: true, active: false, message: '已解除全部网络封禁与防火墙规则' };
   }
