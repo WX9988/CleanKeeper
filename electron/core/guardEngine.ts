@@ -66,7 +66,7 @@ export class GuardEngine extends EventEmitter {
   private liveInspectTimer: NodeJS.Timeout | null = null;
   private notifiedLockedPids = new Set<string>();
   private autoShieldNotifiedPids = new Set<string>();
-  private autoShieldAppToastAt = new Map<string, number>();
+  private autoShieldToastShownForDrop = false;
   private autoShieldInFlight = false;
   private autoShieldActive = false;
   private manualEmergencyTrip = false;
@@ -182,34 +182,22 @@ export class GuardEngine extends EventEmitter {
         }
       }
 
-      const now = Date.now();
-      const shouldNotifyApp = (appId: string) => {
-        const last = this.autoShieldAppToastAt.get(appId) || 0;
-        if (now - last < 60_000) return false;
-        this.autoShieldAppToastAt.set(appId, now);
-        return true;
-      };
-
       if (unshieldedFresh.length > 0) {
         await this.terminateProcessesFn(unshieldedFresh);
-        const toastApps = Array.from(
-          new Map(unshieldedFresh.map((m) => [m.appId, m.appName])).entries()
-        ).filter(([appId]) => shouldNotifyApp(appId));
-        if (toastApps.length > 0) {
-          const appNames = toastApps.map(([, name]) => name).join('、');
-          const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
+        const appNames = Array.from(new Set(unshieldedFresh.map((m) => m.appName))).join('、');
+        const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
+        if (!this.autoShieldToastShownForDrop) {
+          this.autoShieldToastShownForDrop = true;
           this.pushEvent('warn', msg);
           this.emit('auto-shield-blocked', msg);
         }
       }
 
       if (shieldedFresh.length > 0) {
-        const toastApps = Array.from(
-          new Map(shieldedFresh.map((m) => [m.appId, m.appName])).entries()
-        ).filter(([appId]) => shouldNotifyApp(appId));
-        if (toastApps.length > 0) {
-          const appNames = toastApps.map(([, name]) => name).join('、');
-          const msg = `暂未开启代理，${appNames} 已被 0ms 防火墙断网防呆拦截，请先开启代理后再使用`;
+        const appNames = Array.from(new Set(shieldedFresh.map((m) => m.appName))).join('、');
+        const msg = `暂未开启代理，${appNames} 已被 0ms 防火墙断网防呆拦截，请先开启代理后再使用`;
+        if (!this.autoShieldToastShownForDrop) {
+          this.autoShieldToastShownForDrop = true;
           this.pushEvent('warn', msg);
           this.emit('auto-shield-blocked', msg);
         }
@@ -244,7 +232,7 @@ export class GuardEngine extends EventEmitter {
     } else {
       this.stopAutoShieldWatchdog();
       this.autoShieldNotifiedPids.clear();
-      this.autoShieldAppToastAt.clear();
+      this.autoShieldToastShownForDrop = false;
       const hadShield =
         this.autoShieldActive || this.firewall.getAutoShieldedAppIds().length > 0;
       if (hadShield) {
@@ -631,7 +619,7 @@ export class GuardEngine extends EventEmitter {
     this.stopTimers();
     this.stopAutoShieldWatchdog();
     this.autoShieldNotifiedPids.clear();
-    this.autoShieldAppToastAt.clear();
+    this.autoShieldToastShownForDrop = false;
     this.autoShieldActive = false;
     this.manualEmergencyTrip = false;
 
