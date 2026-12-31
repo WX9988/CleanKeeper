@@ -140,6 +140,7 @@ export const DEFAULT_CONFIG: CleanKeeperConfig = {
     silentOnGuard: true,
     autoStartOnLogin: true,
     autoGuardOnStart: true,
+    autoElevateOnWindows: true,
     blockOverseasWhenNoProxy: true,
     theme: 'system',
   },
@@ -262,6 +263,10 @@ export class ConfigStore {
               typeof rawPolicy.autoGuardOnStart === 'boolean'
                 ? rawPolicy.autoGuardOnStart
                 : DEFAULT_CONFIG.policy.autoGuardOnStart,
+            autoElevateOnWindows:
+              typeof rawPolicy.autoElevateOnWindows === 'boolean'
+                ? rawPolicy.autoElevateOnWindows
+                : DEFAULT_CONFIG.policy.autoElevateOnWindows,
             blockOverseasWhenNoProxy:
               typeof rawPolicy.blockOverseasWhenNoProxy === 'boolean'
                 ? rawPolicy.blockOverseasWhenNoProxy

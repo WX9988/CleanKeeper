@@ -743,11 +743,11 @@ export class GuardEngine extends EventEmitter {
     if (autoSource === 'tripped') {
       const readyMsg = '代理网络已恢复纯净，CleanKeeper 已自动解除熔断并继续护航';
       this.pushEvent('success', readyMsg);
-      this.emit('proxy-ready', readyMsg);
+      this.emit('proxy-ready', readyMsg, 'tripped');
     } else if (autoSource === 'waiting_proxy') {
       const readyMsg = '代理已就绪，CleanKeeper 已自动开始护航';
       this.pushEvent('success', readyMsg);
-      this.emit('proxy-ready', readyMsg);
+      this.emit('proxy-ready', readyMsg, 'waiting_proxy');
     } else {
       this.pushEvent(
         'success',

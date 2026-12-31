@@ -315,9 +315,11 @@ export async function extractFileIconDataUrl(
     return bundled;
   }
 
+  const iconOptions =
+    process.platform === 'darwin' ? ({ size: 'normal' } as const) : ({ size: 'large' } as const);
   const genericIcon = await getGenericWinExeIcon();
   try {
-    const img = await app.getFileIcon(filePath, { size: 'large' });
+    const img = await app.getFileIcon(filePath, iconOptions);
     if (img && !img.isEmpty()) {
       const url = img.toDataURL();
       if (!genericIcon || url !== genericIcon) {
@@ -334,7 +336,12 @@ export async function extractFileIconDataUrl(
     return deepFallback;
   }
 
-  if (explicitIconPath && fs.existsSync(explicitIconPath) && explicitIconPath.toLowerCase().endsWith('.exe')) {
+  if (
+    process.platform === 'win32' &&
+    explicitIconPath &&
+    fs.existsSync(explicitIconPath) &&
+    explicitIconPath.toLowerCase().endsWith('.exe')
+  ) {
     try {
       const img = await app.getFileIcon(explicitIconPath, { size: 'large' });
       if (img && !img.isEmpty()) {

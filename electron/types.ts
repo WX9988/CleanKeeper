@@ -119,6 +119,7 @@ export interface GuardPolicy {
   silentOnGuard: boolean;
   autoStartOnLogin: boolean;
   autoGuardOnStart: boolean;
+  autoElevateOnWindows?: boolean;
   blockOverseasWhenNoProxy: boolean;
   theme: ThemeMode;
 }
@@ -265,6 +266,11 @@ export interface UpdateCheckResult {
   downloadUrl: string | null;
   checkedAt: string;
   message: string;
+}
+
+export interface RelaunchAdminResult {
+  ok: boolean;
+  error?: string;
 }
 
 export interface GuardStateSnapshot {

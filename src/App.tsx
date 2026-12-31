@@ -25,6 +25,9 @@ import {
   ArrowRight,
   Minimize2,
   Clock,
+  ArrowUpCircle,
+  ExternalLink,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   CleanKeeperConfig,
@@ -33,6 +36,7 @@ import {
   GuardStateSnapshot,
   RemoteAppConfig,
   ThemeMode,
+  UpdateCheckResult,
   UserSession,
 } from './types';
 import { CleanKeeperLogo } from './components/BrandLogo';
@@ -120,6 +124,12 @@ export default function App() {
   const [closeActionBusy, setCloseActionBusy] = useState(false);
   const [showNoProxyModal, setShowNoProxyModal] = useState(false);
   const [showPauseConfirm, setShowPauseConfirm] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<UpdateCheckResult | null>(null);
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [elevatingAdmin, setElevatingAdmin] = useState(false);
+  const [elevateNotice, setElevateNotice] = useState<string | null>(null);
+  const [dismissedAdminBanner, setDismissedAdminBanner] = useState(false);
   const waitingProxyPromptedRef = useRef(false);
 
   useEffect(() => {
@@ -127,6 +137,7 @@ export default function App() {
     let unsubConfig: (() => void) | undefined;
     let unsubSession: (() => void) | undefined;
     let unsubCloseReq: (() => void) | undefined;
+    let unsubUpdate: (() => void) | undefined;
     (async () => {
       const [sess, cfg, snap] = await Promise.all([
         window.cleanKeeper.getSession(),
@@ -146,8 +157,18 @@ export default function App() {
       unsubCloseReq = window.cleanKeeper.onCloseRequested((payload) => {
         setCloseConfirmPayload(payload);
       });
+      unsubUpdate = window.cleanKeeper.onUpdateAvailable((upd) => {
+        if (upd?.status === 'update_available') {
+          setAvailableUpdate(upd);
+        }
+      });
       void window.cleanKeeper.getRemoteAppConfig().then((rc) => {
         if (rc) setRemoteConfig(rc);
+      });
+      void window.cleanKeeper.getLatestUpdate().then((upd) => {
+        if (upd?.status === 'update_available') {
+          setAvailableUpdate(upd);
+        }
       });
     })();
     return () => {
@@ -155,6 +176,7 @@ export default function App() {
       if (unsubConfig) unsubConfig();
       if (unsubSession) unsubSession();
       if (unsubCloseReq) unsubCloseReq();
+      if (unsubUpdate) unsubUpdate();
     };
   }, []);
 
@@ -379,6 +401,21 @@ export default function App() {
     setShowProfileModal(false);
   };
 
+  const handleRelaunchAsAdmin = async () => {
+    if (elevatingAdmin) return;
+    setElevatingAdmin(true);
+    setElevateNotice(null);
+    try {
+      const res = await window.cleanKeeper.relaunchAsAdmin();
+      if (!res.ok) {
+        setElevateNotice(res.error || '未获得管理员授权，将继续以当前权限运行');
+        setTimeout(() => setElevateNotice(null), 5000);
+      }
+    } finally {
+      setElevatingAdmin(false);
+    }
+  };
+
   const activeNetCoffeeTool = NET_COFFEE_TOOLS.find((t) => t.key === tab) || null;
 
   const headerTitle =
@@ -500,14 +537,21 @@ export default function App() {
 
           <button
             onClick={() => setTab('settings')}
-            className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[13px] font-medium transition-colors ${
               tab === 'settings'
                 ? 'bg-neutral-900/[0.08] text-neutral-900 dark:bg-white/[0.11] dark:text-white'
                 : 'text-neutral-700 hover:bg-neutral-900/[0.05] dark:text-neutral-300 dark:hover:bg-white/[0.06]'
             }`}
           >
-            <Settings className="h-4 w-4" />
-            <span>软件设置</span>
+            <span className="flex items-center gap-2.5">
+              <Settings className="h-4 w-4" />
+              <span>软件设置</span>
+            </span>
+            {availableUpdate?.status === 'update_available' && (
+              <span className="rounded-full bg-[#4285F4] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white">
+                新版
+              </span>
+            )}
           </button>
         </div>
       </aside>
@@ -618,6 +662,81 @@ export default function App() {
             )}
           </div>
         </header>
+
+        {availableUpdate?.status === 'update_available' &&
+          availableUpdate.latestVersion &&
+          dismissedUpdateVersion !== availableUpdate.latestVersion && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#4285F4]/25 bg-[#4285F4]/10 px-7 py-2 text-xs font-medium text-[#1d5fd1] dark:border-[#60A5FA]/30 dark:bg-[#4285F4]/15 dark:text-[#93C5FD]">
+              <div className="flex items-center gap-2">
+                <ArrowUpCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  发现新版本 v{availableUpdate.latestVersion}（当前 v{availableUpdate.currentVersion}）
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowUpdateModal(true)}
+                  className="rounded-lg border border-[#4285F4]/35 bg-white/90 px-2.5 py-1 text-xs font-medium text-[#1d5fd1] hover:bg-white dark:bg-[#242426] dark:text-[#93C5FD]"
+                >
+                  查看更新内容
+                </button>
+                {availableUpdate.downloadUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void window.cleanKeeper.openExternal(availableUpdate.downloadUrl!)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#4285F4] px-3 py-1 text-xs font-medium text-white hover:bg-[#3374e0]"
+                  >
+                    <span>立即下载</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="本次暂不提醒"
+                  onClick={() => setDismissedUpdateVersion(availableUpdate.latestVersion)}
+                  className="rounded-md p-1 text-[#1d5fd1]/70 hover:bg-[#4285F4]/15 hover:text-[#1d5fd1] dark:text-[#93C5FD]/70"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+        {state.platform === 'win32' &&
+          !state.isAdminPrivileged &&
+          !dismissedAdminBanner &&
+          ((config.policy.tripAction || 'firewall_block') === 'firewall_block' ||
+            config.policy.tripAction === 'disable_network' ||
+            config.policy.mode === 'strict') && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#FF9500]/25 bg-[#FF9500]/10 px-7 py-2 text-xs font-medium text-[#9A5B00] dark:border-[#FF9F0A]/30 dark:bg-[#FF9F0A]/12 dark:text-[#FFB340]">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span>
+                  {elevateNotice ||
+                    '当前为普通权限：熔断时将自动降级为「强杀进程关闭窗口」。授权管理员后即可启用「仅断应用网不关窗」与免弹窗高权限开机自启'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={elevatingAdmin}
+                  onClick={() => void handleRelaunchAsAdmin()}
+                  className="rounded-lg bg-[#FF9500] px-3 py-1 text-xs font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
+                >
+                  {elevatingAdmin ? '正在申请权限...' : '一键以管理员身份重启'}
+                </button>
+                <button
+                  type="button"
+                  title="暂不提醒"
+                  onClick={() => setDismissedAdminBanner(true)}
+                  className="rounded-md p-1 text-[#9A5B00]/70 hover:bg-[#FF9500]/15 hover:text-[#9A5B00] dark:text-[#FFB340]/70"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
 
         {isWaitingProxy && !isTripped && (
           <div
@@ -760,6 +879,12 @@ export default function App() {
                 <SettingsPage
                   config={config}
                   session={session}
+                  platform={state.platform}
+                  isAdminPrivileged={state.isAdminPrivileged}
+                  availableUpdate={availableUpdate}
+                  elevatingAdmin={elevatingAdmin}
+                  elevateNotice={elevateNotice}
+                  onRelaunchAsAdmin={handleRelaunchAsAdmin}
                   onUpdateConfig={updateConfig}
                   onOpenProfileEditor={openProfileEditor}
                   onOpenFeedback={() => setShowFeedbackModal(true)}
@@ -1388,6 +1513,74 @@ export default function App() {
               >
                 直接退出软件
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showUpdateModal && availableUpdate?.status === 'update_available' && (
+        <div
+          onClick={() => setShowUpdateModal(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[80vh] w-full max-w-[460px] flex-col overflow-hidden rounded-2xl border border-[#E8E8ED] bg-white shadow-2xl dark:border-[#3A3A3C] dark:bg-[#242426]"
+          >
+            <div className="flex items-center justify-between border-b border-[#ECECF0] px-6 py-4 dark:border-[#2C2C2E]">
+              <div className="flex items-center gap-2.5">
+                <CleanKeeperLogo size={26} />
+                <div>
+                  <h3 className="text-[15px] font-semibold text-neutral-900 dark:text-white">
+                    发现 CleanKeeper 新版本
+                  </h3>
+                  <div className="mt-0.5 font-mono text-[11px] text-[#4285F4] dark:text-[#60A5FA]">
+                    v{availableUpdate.currentVersion} → v{availableUpdate.latestVersion}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="rounded-md p-1 text-neutral-400 hover:text-neutral-800 dark:hover:text-neutral-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
+              <div className="whitespace-pre-wrap rounded-xl bg-[#F5F5F7] p-3.5 text-xs leading-relaxed text-neutral-700 dark:bg-[#1C1C1E] dark:text-neutral-300">
+                {availableUpdate.releaseNotes?.trim() ||
+                  '包含重要稳定性修复、防护策略增强与跨平台体验优化，建议尽快更新。'}
+              </div>
+              <div className="rounded-xl bg-[#4285F4]/8 px-3.5 py-2.5 text-[11.5px] leading-relaxed text-[#1d5fd1] dark:bg-[#4285F4]/12 dark:text-[#93C5FD]">
+                {state.platform === 'darwin'
+                  ? '升级方式：下载对应芯片的 DMG 安装包，拖入「应用程序」替换旧版即可（账号与配置自动保留）。'
+                  : '升级方式：下载新版安装程序直接运行即可覆盖升级（账号、受保护应用与配置均自动保留）。'}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-[#ECECF0] bg-[#FBFBFD] px-6 py-3.5 dark:border-[#2C2C2E] dark:bg-[#1E1E20]">
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(false)}
+                className="rounded-xl border border-[#E2E2E7] bg-white px-3.5 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-50 dark:border-[#3A3A3C] dark:bg-[#2C2C2E] dark:text-neutral-300"
+              >
+                稍后再说
+              </button>
+              {availableUpdate.downloadUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void window.cleanKeeper.openExternal(availableUpdate.downloadUrl!);
+                    setShowUpdateModal(false);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#34C759] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#2fb851]"
+                >
+                  <span>立即下载新版</span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
         </div>

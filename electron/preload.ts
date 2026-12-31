@@ -17,6 +17,7 @@ import {
   LogoutResult,
   OfficialServiceStatus,
   PingTargetResult,
+  RelaunchAdminResult,
   RemoteAppConfig,
   ResetTripResult,
   SafeLaunchResult,
@@ -75,6 +76,8 @@ export interface CleanKeeperApi {
   fetchOfficialServiceStatuses: () => Promise<OfficialServiceStatus[]>;
   getAppMeta: () => Promise<AppMetaInfo>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
+  getLatestUpdate: () => Promise<UpdateCheckResult | null>;
+  relaunchAsAdmin: () => Promise<RelaunchAdminResult>;
   submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
@@ -83,6 +86,7 @@ export interface CleanKeeperApi {
   onConfigChange: (cb: (config: CleanKeeperConfig) => void) => () => void;
   onSessionChange: (cb: (session: UserSession | null) => void) => () => void;
   onCloseRequested: (cb: (payload: CloseRequestPayload) => void) => () => void;
+  onUpdateAvailable: (cb: (update: UpdateCheckResult) => void) => () => void;
 }
 
 const api: CleanKeeperApi = {
@@ -133,6 +137,8 @@ const api: CleanKeeperApi = {
   fetchOfficialServiceStatuses: () => ipcRenderer.invoke('ck:fetchOfficialServiceStatuses'),
   getAppMeta: () => ipcRenderer.invoke('ck:getAppMeta'),
   checkForUpdates: () => ipcRenderer.invoke('ck:checkForUpdates'),
+  getLatestUpdate: () => ipcRenderer.invoke('ck:getLatestUpdate'),
+  relaunchAsAdmin: () => ipcRenderer.invoke('ck:relaunchAsAdmin'),
   submitFeedback: (input) => ipcRenderer.invoke('ck:submitFeedback', input),
   openExternal: (url) => ipcRenderer.invoke('ck:openExternal', url),
   hideToBackground: () => ipcRenderer.invoke('ck:hideToBackground'),
@@ -158,6 +164,11 @@ const api: CleanKeeperApi = {
       cb(payload);
     ipcRenderer.on('ck:close-requested', handler);
     return () => ipcRenderer.removeListener('ck:close-requested', handler);
+  },
+  onUpdateAvailable: (cb) => {
+    const handler = (_event: Electron.IpcRendererEvent, update: UpdateCheckResult) => cb(update);
+    ipcRenderer.on('ck:update-available', handler);
+    return () => ipcRenderer.removeListener('ck:update-available', handler);
   },
 };
 

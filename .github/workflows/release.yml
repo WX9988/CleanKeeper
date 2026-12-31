@@ -41,6 +41,34 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: npm run build:mac
 
+      - name: Smoke test macOS arm64 launch
+        if: matrix.os == 'macos-latest'
+        run: |
+          set -euo pipefail
+          APP_BIN="release/mac-arm64/CleanKeeper.app/Contents/MacOS/CleanKeeper"
+          codesign --verify --deep --strict --verbose=2 "release/mac-arm64/CleanKeeper.app"
+          LOG_FILE="/tmp/ck-mac-smoke.log"
+          rm -f "$LOG_FILE"
+          CLEANKEEPER_E2E=1 "$APP_BIN" --enable-logging >"$LOG_FILE" 2>&1 &
+          APP_PID=$!
+          for i in $(seq 1 8); do
+            if ! kill -0 "$APP_PID" 2>/dev/null; then
+              wait "$APP_PID" || STATUS=$?
+              echo "CleanKeeper exited early on macOS smoke test (status=${STATUS:-0})"
+              cat "$LOG_FILE" || true
+              exit 1
+            fi
+            sleep 1
+          done
+          kill -TERM "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          if grep -E "FATAL:check\.cc|NOTREACHED" "$LOG_FILE" >/dev/null 2>&1; then
+            echo "Detected fatal Chromium assertion in macOS smoke log!"
+            cat "$LOG_FILE"
+            exit 1
+          fi
+          echo "macOS arm64 8s live launch smoke test passed cleanly."
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:

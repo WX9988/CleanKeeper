@@ -69,8 +69,13 @@
         return;
       }
 
+      let turnstileReady = false;
+      let retryCount = 0;
+
       window.__onTurnstileReady = function () {
-        if (!window.turnstile) return;
+        if (!window.turnstile || turnstileReady) return;
+        turnstileReady = true;
+        statusEl.style.display = 'none';
         const opts = {
           sitekey: sitekey,
           action: action,
@@ -84,23 +89,45 @@
             emitSignal({ type: '__CK_TURNSTILE_EXPIRED__' });
           },
           'error-callback': function () {
-            emitSignal({ type: '__CK_TURNSTILE_EXPIRED__', error: 'challenge_failed' });
+            emitSignal({ type: '__CK_TURNSTILE_ERROR__', error: 'challenge_failed' });
           }
         };
         if (reqId) opts.cData = reqId;
+        emitSignal({ type: '__CK_TURNSTILE_READY__' });
         window.turnstile.render('#turnstile-box', opts);
       };
 
-      const script = document.createElement('script');
-      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__onTurnstileReady';
-      script.async = true;
-      script.defer = true;
-      script.onerror = function () {
+      function showNetworkError() {
+        if (turnstileReady) return;
         statusEl.style.display = 'block';
-        statusEl.textContent = 'Cloudflare Turnstile 加载失败，请检查网络连接';
-        emitSignal({ type: '__CK_TURNSTILE_EXPIRED__', error: 'script_load_failed' });
-      };
-      document.head.appendChild(script);
+        statusEl.textContent = '无法连接 Cloudflare 人机验证，请切换代理节点后点「刷新验证」';
+        emitSignal({ type: '__CK_TURNSTILE_ERROR__', error: 'script_load_failed' });
+      }
+
+      function loadTurnstileScript() {
+        const script = document.createElement('script');
+        const bust = retryCount > 0 ? '&_r=' + Date.now() : '';
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__onTurnstileReady' + bust;
+        script.async = true;
+        script.defer = true;
+        script.onerror = function () {
+          if (turnstileReady) return;
+          if (retryCount < 1) {
+            retryCount += 1;
+            setTimeout(loadTurnstileScript, 1200);
+            return;
+          }
+          showNetworkError();
+        };
+        document.head.appendChild(script);
+      }
+
+      loadTurnstileScript();
+      setTimeout(function () {
+        if (!turnstileReady) {
+          showNetworkError();
+        }
+      }, 12000);
     })();
   </script>
 </body>

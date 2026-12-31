@@ -119,6 +119,7 @@ export interface GuardPolicy {
   silentOnGuard: boolean;
   autoStartOnLogin: boolean;
   autoGuardOnStart: boolean;
+  autoElevateOnWindows?: boolean;
   blockOverseasWhenNoProxy: boolean;
   theme: ThemeMode;
 }
@@ -267,6 +268,11 @@ export interface UpdateCheckResult {
   message: string;
 }
 
+export interface RelaunchAdminResult {
+  ok: boolean;
+  error?: string;
+}
+
 export interface GuardStateSnapshot {
   status: GuardStatus;
   startedAt: string | null;
@@ -390,6 +396,8 @@ export interface CleanKeeperApi {
   fetchOfficialServiceStatuses: () => Promise<OfficialServiceStatus[]>;
   getAppMeta: () => Promise<AppMetaInfo>;
   checkForUpdates: () => Promise<UpdateCheckResult>;
+  getLatestUpdate: () => Promise<UpdateCheckResult | null>;
+  relaunchAsAdmin: () => Promise<RelaunchAdminResult>;
   submitFeedback: (input: FeedbackSubmitInput) => Promise<FeedbackSubmitResult>;
   openExternal: (url: string) => Promise<void>;
   hideToBackground: () => Promise<void>;
@@ -398,6 +406,7 @@ export interface CleanKeeperApi {
   onConfigChange: (cb: (config: CleanKeeperConfig) => void) => () => void;
   onSessionChange: (cb: (session: UserSession | null) => void) => () => void;
   onCloseRequested: (cb: (payload: CloseRequestPayload) => void) => () => void;
+  onUpdateAvailable: (cb: (update: UpdateCheckResult) => void) => () => void;
 }
 
 declare global {

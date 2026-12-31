@@ -1,5 +1,7 @@
+import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
+import { promisify } from 'util';
 import {
   app,
   BrowserWindow,
@@ -42,8 +44,13 @@ import {
   GuardMode,
   GuardStateSnapshot,
   GuardStatus,
+  RelaunchAdminResult,
   TripAction,
+  UpdateCheckResult,
 } from './types';
+
+const execFileAsync = promisify(execFile);
+const WIN_AUTOSTART_TASK_NAME = 'CleanKeeperAutoStart';
 
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -53,6 +60,12 @@ let guardEngine: GuardEngine;
 let isQuitting = false;
 let quitCleanupDone = false;
 let hasNotifiedSilentHide = false;
+let windowPoppedByTrip = false;
+let tripAutoHideTimer: NodeJS.Timeout | null = null;
+let latestUpdateResult: UpdateCheckResult | null = null;
+let lastNotifiedUpdateVersion = '';
+let updateCheckInterval: NodeJS.Timeout | null = null;
+let lastKnownAdminPrivilege: boolean | null = null;
 
 const gotSingleInstanceLock =
   process.env.CLEANKEEPER_E2E === '1' ? true : app.requestSingleInstanceLock();
@@ -66,8 +79,15 @@ if (!gotSingleInstanceLock) {
 
 const trayIconCache = new Map<GuardStatus, Electron.NativeImage>();
 
-function showMainWindow() {
+function showMainWindow(opts?: { fromTrip?: boolean }) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (tripAutoHideTimer) {
+    clearTimeout(tripAutoHideTimer);
+    tripAutoHideTimer = null;
+  }
+  if (!opts?.fromTrip) {
+    windowPoppedByTrip = false;
+  }
   if (process.platform === 'win32') {
     mainWindow.setSkipTaskbar(false);
   } else if (process.platform === 'darwin') {
@@ -84,8 +104,13 @@ function sendToRenderer(channel: string, payload: unknown) {
   }
 }
 
-function hideToSilentBackground() {
+function hideToSilentBackground(opts?: { silent?: boolean }) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (tripAutoHideTimer) {
+    clearTimeout(tripAutoHideTimer);
+    tripAutoHideTimer = null;
+  }
+  windowPoppedByTrip = false;
   const wasVisible = mainWindow.isVisible();
   mainWindow.hide();
   if (process.platform === 'win32') {
@@ -94,6 +119,7 @@ function hideToSilentBackground() {
     app.dock?.hide();
   }
   if (
+    !opts?.silent &&
     wasVisible &&
     !hasNotifiedSilentHide &&
     process.env.CLEANKEEPER_E2E !== '1' &&
@@ -111,17 +137,175 @@ function hideToSilentBackground() {
   }
 }
 
-function applyLoginItemSetting(enabled: boolean) {
+async function isWindowsAdminProcess(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  try {
+    await execFileAsync('net', ['session'], { windowsHide: true, timeout: 4000 });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasWindowsAutoStartTask(): Promise<boolean> {
+  if (process.platform !== 'win32') return false;
+  try {
+    await execFileAsync('schtasks.exe', ['/Query', '/TN', WIN_AUTOSTART_TASK_NAME], {
+      windowsHide: true,
+      timeout: 5000,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function syncWindowsAutoStartTask(enabled: boolean, isAdmin: boolean): Promise<void> {
+  if (process.platform !== 'win32' || !app.isPackaged || process.env.CLEANKEEPER_E2E === '1') {
+    return;
+  }
+  if (!enabled) {
+    await execFileAsync('schtasks.exe', ['/Delete', '/TN', WIN_AUTOSTART_TASK_NAME, '/F'], {
+      windowsHide: true,
+      timeout: 5000,
+    }).catch(() => {});
+    try {
+      app.setLoginItemSettings({ openAtLogin: false });
+    } catch {
+    }
+    return;
+  }
+
+  if (isAdmin) {
+    try {
+      const escapedExe = process.execPath.replace(/'/g, "''");
+      const escapedTask = WIN_AUTOSTART_TASK_NAME.replace(/'/g, "''");
+      const psScript = [
+        "$ErrorActionPreference = 'Stop'",
+        `$exe = '${escapedExe}'`,
+        `$taskName = '${escapedTask}'`,
+        '$userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name',
+        "$action = New-ScheduledTaskAction -Execute $exe -Argument '--autostart'",
+        '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId',
+        '$principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Highest',
+        '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Seconds 0)',
+        'Register-ScheduledTask -TaskName $taskName -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null',
+      ].join('\n');
+      const encoded = Buffer.from(psScript, 'utf16le').toString('base64');
+      await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+        { windowsHide: true, timeout: 8000 }
+      );
+      try {
+        app.setLoginItemSettings({ openAtLogin: false });
+      } catch {
+      }
+      return;
+    } catch {
+    }
+  } else {
+    const taskAlreadyExists = await hasWindowsAutoStartTask();
+    if (taskAlreadyExists) {
+      return;
+    }
+  }
+
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: true,
+      openAsHidden: true,
+      args: ['--autostart'],
+    });
+  } catch {
+  }
+}
+
+function applyLoginItemSetting(enabled: boolean, isAdminOverride?: boolean) {
   if (!app.isPackaged || process.env.CLEANKEEPER_E2E === '1') return;
   try {
-    if (process.platform === 'win32' || process.platform === 'darwin') {
+    if (process.platform === 'darwin') {
       app.setLoginItemSettings({
         openAtLogin: enabled,
-        openAsHidden: true,
-        args: ['--autostart'],
       });
+    } else if (process.platform === 'win32') {
+      const knownAdmin =
+        typeof isAdminOverride === 'boolean'
+          ? isAdminOverride
+          : Boolean(guardEngine?.getSnapshot().isAdminPrivileged);
+      void syncWindowsAutoStartTask(enabled, knownAdmin);
     }
   } catch {
+  }
+}
+
+async function launchElevatedWindowsProcess(): Promise<boolean> {
+  if (process.platform !== 'win32' || !app.isPackaged) return false;
+  const escapedExe = process.execPath.replace(/'/g, "''");
+  try {
+    app.releaseSingleInstanceLock();
+    await execFileAsync(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        `Start-Process -FilePath '${escapedExe}' -ArgumentList '--elevated-launch' -Verb RunAs`,
+      ],
+      { windowsHide: true, timeout: 60_000 }
+    );
+    return true;
+  } catch {
+    app.requestSingleInstanceLock();
+    return false;
+  }
+}
+
+async function relaunchAsAdmin(): Promise<RelaunchAdminResult> {
+  if (process.platform !== 'win32') {
+    return { ok: false, error: '当前系统不需要 Windows 管理员提权重启' };
+  }
+  if (!app.isPackaged) {
+    return {
+      ok: false,
+      error: '开发环境不支持自动提权重启，请直接以管理员身份启动安装版 CleanKeeper',
+    };
+  }
+  if (await isWindowsAdminProcess()) {
+    return { ok: true };
+  }
+  const launched = await launchElevatedWindowsProcess();
+  if (!launched) {
+    return { ok: false, error: '已取消管理员授权，将继续以当前权限运行' };
+  }
+  isQuitting = true;
+  app.quit();
+  return { ok: true };
+}
+
+async function runSilentUpdateCheck(): Promise<UpdateCheckResult | null> {
+  if (process.env.CLEANKEEPER_E2E === '1') return null;
+  try {
+    const res = await checkForUpdates();
+    latestUpdateResult = res;
+    if (res.status === 'update_available' && res.latestVersion) {
+      sendToRenderer('ck:update-available', res);
+      if (lastNotifiedUpdateVersion !== res.latestVersion && Notification.isSupported()) {
+        lastNotifiedUpdateVersion = res.latestVersion;
+        const notif = new Notification({
+          title: `CleanKeeper 发现新版本 v${res.latestVersion}`,
+          body: '点击查看更新内容并下载新版安装包',
+        });
+        notif.on('click', () => {
+          showMainWindow();
+          sendToRenderer('ck:update-available', res);
+        });
+        notif.show();
+      }
+    }
+    return res;
+  } catch {
+    return null;
   }
 }
 
@@ -143,19 +327,25 @@ function buildStatusTrayIcon(status: GuardStatus): Electron.NativeImage {
 
   const size = process.platform === 'darwin' ? 36 : 32;
   const img = base.resize({ width: size, height: size });
+  const actual = img.getSize();
+  const rawBitmap = img.toBitmap();
+  const expectedBytes = actual.width * actual.height * 4;
 
   if (status === 'idle') {
     const out =
-      process.platform === 'darwin'
-        ? nativeImage.createFromBitmap(img.toBitmap(), { width: size, height: size, scaleFactor: 2 })
+      process.platform === 'darwin' && expectedBytes > 0 && rawBitmap.length === expectedBytes
+        ? nativeImage.createFromBitmap(rawBitmap, {
+            width: actual.width,
+            height: actual.height,
+            scaleFactor: 2,
+          })
         : img;
     trayIconCache.set(status, out);
     return out;
   }
 
-  const actual = img.getSize();
-  const buf = Buffer.from(img.toBitmap());
-  if (buf.length < actual.width * actual.height * 4) {
+  const buf = Buffer.from(rawBitmap);
+  if (expectedBytes <= 0 || buf.length !== expectedBytes) {
     trayIconCache.set(status, img);
     return img;
   }
@@ -667,7 +857,16 @@ function registerIpc() {
   ipcMain.handle('ck:runPingBatch', (_e, customTarget?: string) => runPingBatch(customTarget));
   ipcMain.handle('ck:fetchOfficialServiceStatuses', () => fetchOfficialServiceStatuses());
   ipcMain.handle('ck:getAppMeta', () => getAppMeta());
-  ipcMain.handle('ck:checkForUpdates', () => checkForUpdates());
+  ipcMain.handle('ck:checkForUpdates', async () => {
+    const res = await checkForUpdates();
+    latestUpdateResult = res;
+    if (res.status === 'update_available') {
+      sendToRenderer('ck:update-available', res);
+    }
+    return res;
+  });
+  ipcMain.handle('ck:getLatestUpdate', () => latestUpdateResult);
+  ipcMain.handle('ck:relaunchAsAdmin', () => relaunchAsAdmin());
   ipcMain.handle('ck:submitFeedback', async (_e, input: FeedbackSubmitInput) => {
     const rawCat = String(input?.category || 'bug').trim().toLowerCase();
     const category: FeedbackCategory =
@@ -742,11 +941,8 @@ function registerIpc() {
 }
 
 if (gotSingleInstanceLock) {
-  app.whenReady().then(() => {
-  authStore = new AuthStore();
+  app.whenReady().then(async () => {
   configStore = new ConfigStore();
-  guardEngine = new GuardEngine(() => configStore.get());
-
   const initCfg = configStore.get();
   const loginItemSettings =
     process.platform === 'darwin' ? app.getLoginItemSettings() : null;
@@ -755,10 +951,42 @@ if (gotSingleInstanceLock) {
       loginItemSettings?.wasOpenedAtLogin ||
       loginItemSettings?.wasOpenedAsHidden
   );
+
+  const needsWindowsAdmin =
+    initCfg.policy.tripAction === 'firewall_block' ||
+    initCfg.policy.tripAction === 'disable_network' ||
+    initCfg.policy.mode === 'strict';
+  let initialIsAdmin = false;
+  if (process.platform === 'win32') {
+    initialIsAdmin = await isWindowsAdminProcess();
+    if (
+      !initialIsAdmin &&
+      app.isPackaged &&
+      process.env.CLEANKEEPER_E2E !== '1' &&
+      !isAutoStart &&
+      !process.argv.includes('--elevated-launch') &&
+      !process.argv.includes('--no-auto-elevate') &&
+      initCfg.policy.autoElevateOnWindows !== false &&
+      needsWindowsAdmin
+    ) {
+      const elevated = await launchElevatedWindowsProcess();
+      if (elevated) {
+        isQuitting = true;
+        quitCleanupDone = true;
+        app.exit(0);
+        return;
+      }
+    }
+  }
+  lastKnownAdminPrivilege = initialIsAdmin;
+
+  authStore = new AuthStore();
+  guardEngine = new GuardEngine(() => configStore.get());
+
   const hasSession = Boolean(authStore.getCachedSession());
   const startHidden = Boolean(isAutoStart && initCfg.policy.silentOnGuard && hasSession);
 
-  applyLoginItemSetting(Boolean(initCfg.policy.autoStartOnLogin));
+  applyLoginItemSetting(Boolean(initCfg.policy.autoStartOnLogin), initialIsAdmin);
   createWindow(startHidden);
   tray = new Tray(buildStatusTrayIcon('idle'));
   if (process.platform === 'win32') {
@@ -768,18 +996,33 @@ if (gotSingleInstanceLock) {
   updateTray(guardEngine.getSnapshot());
 
   guardEngine.on('state', (snapshot: GuardStateSnapshot) => {
+    if (
+      process.platform === 'win32' &&
+      lastKnownAdminPrivilege !== snapshot.isAdminPrivileged
+    ) {
+      lastKnownAdminPrivilege = snapshot.isAdminPrivileged;
+      applyLoginItemSetting(
+        Boolean(configStore.get().policy.autoStartOnLogin),
+        snapshot.isAdminPrivileged
+      );
+    }
     updateTray(snapshot);
     sendToRenderer('ck:state', snapshot);
   });
 
   guardEngine.on('tripped', (reason: string) => {
+    const wasHiddenInBackground =
+      !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized();
+    if (wasHiddenInBackground) {
+      windowPoppedByTrip = true;
+    }
     if (Notification.isSupported()) {
       new Notification({
         title: 'CleanKeeper 已触发网络熔断',
         body: reason,
       }).show();
     }
-    showMainWindow();
+    showMainWindow({ fromTrip: true });
   });
 
   guardEngine.on('launch-blocked', (reason: string) => {
@@ -791,12 +1034,21 @@ if (gotSingleInstanceLock) {
     }
   });
 
-  guardEngine.on('proxy-ready', (msg: string) => {
+  guardEngine.on('proxy-ready', (msg: string, source?: 'tripped' | 'waiting_proxy') => {
     if (process.env.CLEANKEEPER_E2E !== '1' && Notification.isSupported()) {
       new Notification({
-        title: 'CleanKeeper 已自动开始护航',
+        title: source === 'tripped' ? 'CleanKeeper 已恢复后台护航' : 'CleanKeeper 已自动开始护航',
         body: msg,
       }).show();
+    }
+    if (source === 'tripped' && windowPoppedByTrip) {
+      if (tripAutoHideTimer) clearTimeout(tripAutoHideTimer);
+      tripAutoHideTimer = setTimeout(() => {
+        tripAutoHideTimer = null;
+        if (windowPoppedByTrip && guardEngine?.getSnapshot().status === 'watching') {
+          hideToSilentBackground({ silent: true });
+        }
+      }, 1500);
     }
   });
 
@@ -902,6 +1154,15 @@ if (gotSingleInstanceLock) {
     void listInstalledApps();
   }, 3500);
 
+  if (process.env.CLEANKEEPER_E2E !== '1') {
+    setTimeout(() => {
+      void runSilentUpdateCheck();
+    }, 12_000);
+    updateCheckInterval = setInterval(() => {
+      void runSilentUpdateCheck();
+    }, 6 * 3600_000);
+  }
+
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) createWindow();
       else showMainWindow();
@@ -911,6 +1172,14 @@ if (gotSingleInstanceLock) {
 
 app.on('before-quit', (event) => {
   isQuitting = true;
+  if (updateCheckInterval) {
+    clearInterval(updateCheckInterval);
+    updateCheckInterval = null;
+  }
+  if (tripAutoHideTimer) {
+    clearTimeout(tripAutoHideTimer);
+    tripAutoHideTimer = null;
+  }
   guardEngine?.setWindowVisible(false);
   if (quitCleanupDone || !guardEngine) return;
   event.preventDefault();

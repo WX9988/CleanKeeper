@@ -10,6 +10,7 @@ import {
   Pencil,
   Unlock,
   MessageSquarePlus,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   AppMetaInfo,
@@ -26,6 +27,12 @@ import { HoverTip, InfoTip } from '../components/Tooltip';
 interface Props {
   config: CleanKeeperConfig;
   session: UserSession;
+  platform?: string;
+  isAdminPrivileged?: boolean;
+  availableUpdate?: UpdateCheckResult | null;
+  elevatingAdmin?: boolean;
+  elevateNotice?: string | null;
+  onRelaunchAsAdmin?: () => Promise<void>;
   onUpdateConfig: (next: CleanKeeperConfig) => Promise<void>;
   onOpenProfileEditor: () => void;
   onOpenFeedback: () => void;
@@ -56,6 +63,12 @@ const TRIP_ACTIONS: Array<{ id: TripAction; label: string; tip: string; summary:
 export default function SettingsPage({
   config,
   session,
+  platform,
+  isAdminPrivileged,
+  availableUpdate,
+  elevatingAdmin,
+  elevateNotice,
+  onRelaunchAsAdmin,
   onUpdateConfig,
   onOpenProfileEditor,
   onOpenFeedback,
@@ -63,9 +76,17 @@ export default function SettingsPage({
 }: Props) {
   const [appMeta, setAppMeta] = useState<AppMetaInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null);
+  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(
+    availableUpdate || null
+  );
   const [unlockingLocks, setUnlockingLocks] = useState(false);
   const [lockNotice, setLockNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (availableUpdate?.status === 'update_available') {
+      setUpdateResult((prev) => prev || availableUpdate);
+    }
+  }, [availableUpdate]);
 
   const lockedApps = config.apps.filter((a) => a.region !== 'domestic' && Boolean(a.launchLocked));
 
@@ -423,6 +444,61 @@ export default function SettingsPage({
               }
             />
           </div>
+
+          {(platform || appMeta?.platform) === 'win32' && (
+            <div className="px-5 py-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-sm font-medium text-neutral-900 dark:text-white">
+                    启动时自动申请管理员权限 (Windows)
+                  </span>
+                  <InfoTip
+                    text="普通用户手动打开 CleanKeeper 且使用「仅断应用网」或「严格模式」时，自动弹出 UAC 请求管理员权限，并注册免弹窗的高权限开机计划任务"
+                    align="left"
+                  />
+                </div>
+                <AppleSwitch
+                  checked={config.policy.autoElevateOnWindows !== false}
+                  onChange={() =>
+                    void onUpdateConfig({
+                      ...config,
+                      policy: {
+                        ...config.policy,
+                        autoElevateOnWindows: !(config.policy.autoElevateOnWindows !== false),
+                      },
+                    })
+                  }
+                />
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span
+                  className={
+                    isAdminPrivileged
+                      ? 'inline-flex items-center gap-1 font-medium text-[#1f8b3c] dark:text-[#30D158]'
+                      : 'text-[#9A5B00] dark:text-[#FFB340]'
+                  }
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isAdminPrivileged
+                      ? '当前已获管理员权限 · 已启用「仅断应用网不关窗」与高权限开机自启'
+                      : elevateNotice ||
+                        '当前为普通权限 · 熔断时会自动降级为强杀进程关闭窗口'}
+                  </span>
+                </span>
+                {!isAdminPrivileged && onRelaunchAsAdmin && (
+                  <button
+                    type="button"
+                    disabled={elevatingAdmin}
+                    onClick={() => void onRelaunchAsAdmin()}
+                    className="rounded-lg bg-[#FF9500] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#e58600] disabled:opacity-60"
+                  >
+                    {elevatingAdmin ? '申请中...' : '一键以管理员身份重启'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="px-5 py-3.5">
             <div className="flex items-center justify-between gap-4">

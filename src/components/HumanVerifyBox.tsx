@@ -30,6 +30,8 @@ async function solveProofOfWork(): Promise<string> {
 
 export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange }: Props) {
   const [status, setStatus] = useState<'idle' | 'verifying' | 'verified'>('idle');
+  const [iframeLoaded, setIframeLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [manualReload, setManualReload] = useState(0);
   const onTokenChangeRef = useRef(onTokenChange);
   onTokenChangeRef.current = onTokenChange;
@@ -40,8 +42,18 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
 
   useEffect(() => {
     setStatus('idle');
+    setIframeLoaded(false);
+    setLoadFailed(false);
     onTokenChangeRef.current(null);
   }, [resetSignal]);
+
+  useEffect(() => {
+    if (!useCloudTurnstile || iframeLoaded || status === 'verified') return;
+    const timer = setTimeout(() => {
+      setLoadFailed(true);
+    }, 13000);
+    return () => clearTimeout(timer);
+  }, [useCloudTurnstile, iframeLoaded, status, resetSignal, manualReload]);
 
   useEffect(() => {
     if (!useCloudTurnstile || !authConfig?.turnstileVerifyUrl) return;
@@ -53,19 +65,28 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
     }
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== expectedOrigin) return;
-      const payload = ev.data as { type?: string; token?: string } | null;
+      const payload = ev.data as { type?: string; token?: string; error?: string } | null;
       if (!payload || typeof payload !== 'object') return;
-      if (
+      if (payload.type === '__CK_TURNSTILE_READY__') {
+        setIframeLoaded(true);
+        setLoadFailed(false);
+      } else if (
         payload.type === '__CK_TURNSTILE__' &&
         typeof payload.token === 'string' &&
         payload.token.trim()
       ) {
+        setIframeLoaded(true);
+        setLoadFailed(false);
         setStatus('verified');
         onTokenChangeRef.current(payload.token.trim());
       } else if (
         payload.type === '__CK_TURNSTILE_EXPIRED__' ||
         payload.type === '__CK_TURNSTILE_ERROR__'
       ) {
+        setIframeLoaded(true);
+        if (payload.error === 'script_load_failed' || payload.error === 'challenge_failed') {
+          setLoadFailed(true);
+        }
         setStatus('idle');
         onTokenChangeRef.current(null);
       }
@@ -98,26 +119,39 @@ export default function HumanVerifyBox({ authConfig, resetSignal, onTokenChange 
     )}&action=otp_auth&embed=electron_iframe`;
     return (
       <div className="space-y-1.5">
-        <div className="overflow-hidden rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] dark:border-[#3A3A3C] dark:bg-[#242426]">
+        <div className="relative overflow-hidden rounded-xl border border-[#E5E5EA] bg-[#F9F9FB] dark:border-[#3A3A3C] dark:bg-[#242426]">
+          {!iframeLoaded && status !== 'verified' && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 text-xs text-neutral-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#4285F4]" />
+              <span>正在加载安全人机校验...</span>
+            </div>
+          )}
           <iframe
             key={`${resetSignal}-${manualReload}`}
             title="安全人机校验"
             src={src}
-            className="h-[70px] w-full border-0 bg-transparent"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            onLoad={() => setIframeLoaded(true)}
+            className="relative z-10 h-[72px] w-full border-0 bg-transparent"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
           />
         </div>
         {status !== 'verified' && (
-          <div className="flex items-center justify-between px-1 text-[11px] text-neutral-400">
-            <span>若人机验证长时间未出现，请确认网络畅通后点右侧重试</span>
+          <div className="flex items-center justify-between gap-2 px-1 text-[11px]">
+            <span className={loadFailed ? 'text-[#9A5B00] dark:text-[#FFB340]' : 'text-neutral-400'}>
+              {loadFailed
+                ? '连接 Cloudflare 验证超时（常见于当前线路阻断），请开启/切换代理节点后点右侧重试'
+                : '人机校验通常 2~5 秒自动通过；网络较慢时请稍候或点重试'}
+            </span>
             <button
               type="button"
               onClick={() => {
                 setStatus('idle');
+                setIframeLoaded(false);
+                setLoadFailed(false);
                 onTokenChangeRef.current(null);
                 setManualReload((v) => v + 1);
               }}
-              className="font-medium text-[#4285F4] hover:underline dark:text-[#60A5FA]"
+              className="shrink-0 font-medium text-[#4285F4] hover:underline dark:text-[#60A5FA]"
             >
               刷新验证
             </button>
