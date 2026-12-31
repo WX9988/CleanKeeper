@@ -22,7 +22,15 @@ import {
   runIpInspection,
   runtimeFetch,
 } from './ipInspector';
-import { findProtectedProcesses, terminateProcessMatches } from '../platform/processManager';
+import {
+  findProtectedProcesses,
+  freezeProcessMatches,
+  hasFrozenProcesses,
+  isProcessFrozen,
+  recoverOrphanedFrozenProcesses,
+  resumeFrozenProcesses,
+  terminateProcessMatches,
+} from '../platform/processManager';
 import { FirewallManager, isSafeToBlockExe } from '../platform/firewallManager';
 
 function computeInterfaceFingerprint(): string {
@@ -46,6 +54,11 @@ export interface GuardEngineDeps {
   runInspection?: typeof runIpInspection;
   findProcesses?: typeof findProtectedProcesses;
   terminateProcesses?: typeof terminateProcessMatches;
+  freezeProcesses?: typeof freezeProcessMatches;
+  resumeFrozenProcesses?: typeof resumeFrozenProcesses;
+  recoverOrphanedFrozen?: typeof recoverOrphanedFrozenProcesses;
+  isProcessFrozen?: typeof isProcessFrozen;
+  hasFrozenProcesses?: typeof hasFrozenProcesses;
   skipBackgroundTimers?: boolean;
 }
 
@@ -61,6 +74,11 @@ export class GuardEngine extends EventEmitter {
   private runInspectionFn: typeof runIpInspection;
   private findProcessesFn: typeof findProtectedProcesses;
   private terminateProcessesFn: typeof terminateProcessMatches;
+  private freezeProcessesFn: typeof freezeProcessMatches;
+  private resumeFrozenProcessesFn: typeof resumeFrozenProcesses;
+  private recoverOrphanedFrozenFn: typeof recoverOrphanedFrozenProcesses;
+  private isProcessFrozenFn: typeof isProcessFrozen;
+  private hasFrozenProcessesFn: typeof hasFrozenProcesses;
 
   private ipTimer: NodeJS.Timeout | null = null;
   private fastWatchTimer: NodeJS.Timeout | null = null;
@@ -101,6 +119,11 @@ export class GuardEngine extends EventEmitter {
     this.runInspectionFn = deps?.runInspection || runIpInspection;
     this.findProcessesFn = deps?.findProcesses || findProtectedProcesses;
     this.terminateProcessesFn = deps?.terminateProcesses || terminateProcessMatches;
+    this.freezeProcessesFn = deps?.freezeProcesses || freezeProcessMatches;
+    this.resumeFrozenProcessesFn = deps?.resumeFrozenProcesses || resumeFrozenProcesses;
+    this.recoverOrphanedFrozenFn = deps?.recoverOrphanedFrozen || recoverOrphanedFrozenProcesses;
+    this.isProcessFrozenFn = deps?.isProcessFrozen || isProcessFrozen;
+    this.hasFrozenProcessesFn = deps?.hasFrozenProcesses || hasFrozenProcesses;
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const electronMod = require('electron') as { app?: { getPath?: (name: string) => string } };
@@ -218,14 +241,31 @@ export class GuardEngine extends EventEmitter {
         }
       }
 
+      const useMacFreeze =
+        process.platform === 'darwin' && (cfg.policy.tripAction || 'firewall_block') === 'firewall_block';
+
       if (unshieldedFresh.length > 0) {
-        await this.terminateProcessesFn(unshieldedFresh);
-        const appNames = Array.from(new Set(unshieldedFresh.map((m) => m.appName))).join('、');
-        const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
-        if (!this.autoShieldToastShownForDrop) {
-          this.autoShieldToastShownForDrop = true;
-          this.pushEvent('warn', msg);
-          this.emit('auto-shield-blocked', msg);
+        if (useMacFreeze) {
+          const toFreeze = unshieldedFresh.filter((m) => !this.isProcessFrozenFn(m.pid));
+          if (toFreeze.length > 0) {
+            await this.freezeProcessesFn(toFreeze);
+            const appNames = Array.from(new Set(toFreeze.map((m) => m.appName))).join('、');
+            const msg = `暂未开启代理，已冻结 ${appNames} 暂停联网（保留窗口不丢数据），请先开启代理后自动解冻`;
+            if (!this.autoShieldToastShownForDrop) {
+              this.autoShieldToastShownForDrop = true;
+              this.pushEvent('warn', msg);
+              this.emit('auto-shield-blocked', msg);
+            }
+          }
+        } else {
+          await this.terminateProcessesFn(unshieldedFresh);
+          const appNames = Array.from(new Set(unshieldedFresh.map((m) => m.appName))).join('、');
+          const msg = `暂未开启代理，已拦截 ${appNames} 启动以防封号，请先开启代理`;
+          if (!this.autoShieldToastShownForDrop) {
+            this.autoShieldToastShownForDrop = true;
+            this.pushEvent('warn', msg);
+            this.emit('auto-shield-blocked', msg);
+          }
         }
       }
 
@@ -261,10 +301,15 @@ export class GuardEngine extends EventEmitter {
       this.startAutoShieldWatchdog();
       if (!this.autoShieldActive) {
         this.autoShieldActive = true;
+        const useMacFreeze =
+          process.platform === 'darwin' &&
+          (this.getConfig().policy.tripAction || 'firewall_block') === 'firewall_block';
         this.pushEvent(
           'info',
           this.isAdminPrivileged
             ? '未检测到代理开启，已启用 0ms 防火墙断网防呆'
+            : useMacFreeze
+            ? '未检测到代理开启，已启用 macOS 进程树冻结防呆（不关窗）'
             : '未检测到代理开启，已启用 500ms 进程拦截防呆'
         );
       } else {
@@ -274,8 +319,12 @@ export class GuardEngine extends EventEmitter {
       this.stopAutoShieldWatchdog();
       this.autoShieldNotifiedPids.clear();
       this.autoShieldToastShownForDrop = false;
+      const hadFrozen = this.hasFrozenProcessesFn();
+      if (hadFrozen) {
+        await this.resumeFrozenProcessesFn({ restoreWindows: true });
+      }
       const hadShield =
-        this.autoShieldActive || this.firewall.getAutoShieldedAppIds().length > 0;
+        this.autoShieldActive || this.firewall.getAutoShieldedAppIds().length > 0 || hadFrozen;
       if (hadShield) {
         await this.firewall.unsealAutoShieldApps(false);
         this.autoShieldActive = false;
@@ -355,10 +404,21 @@ export class GuardEngine extends EventEmitter {
 
     const appNames = Array.from(new Set(fresh.map((m) => m.appName))).join('、');
     if (process.platform === 'darwin') {
-      await this.terminateProcessesFn(fresh);
-      const msg = `已拦截 ${appNames} 冷启动（当前未开启守护），请先通过 CleanKeeper 体检后安全启动`;
-      this.pushEvent('warn', msg);
-      this.emit('launch-blocked', msg);
+      const useMacFreeze = (cfg.policy.tripAction || 'firewall_block') === 'firewall_block';
+      if (useMacFreeze) {
+        const toFreeze = fresh.filter((m) => !this.isProcessFrozenFn(m.pid));
+        if (toFreeze.length > 0) {
+          await this.freezeProcessesFn(toFreeze);
+          const msg = `已冻结 ${appNames}（当前未开启守护，保留窗口不丢数据），开启守护后自动解冻`;
+          this.pushEvent('warn', msg);
+          this.emit('launch-blocked', msg);
+        }
+      } else {
+        await this.terminateProcessesFn(fresh);
+        const msg = `已拦截 ${appNames} 冷启动（当前未开启守护），请先通过 CleanKeeper 体检后安全启动`;
+        this.pushEvent('warn', msg);
+        this.emit('launch-blocked', msg);
+      }
     } else {
       const msg = `${appNames} 已处于离线断网锁保护中（已阻断直连），请通过 CleanKeeper 体检或安全启动放行`;
       this.pushEvent('warn', msg);
@@ -415,6 +475,7 @@ export class GuardEngine extends EventEmitter {
     this.lastTripReason = null;
     this.autoShieldActive = false;
     this.autoShieldNotifiedPids.clear();
+    await this.resumeFrozenProcessesFn({ restoreWindows: true }).catch(() => {});
     await this.firewall.cleanupAllSessionRulesOnQuit().catch(() => {});
     await this.firewall.sealAllLaunchLocks(this.getConfig().apps).catch(() => {});
   }
@@ -592,7 +653,7 @@ export class GuardEngine extends EventEmitter {
       status: this.status,
       startedAt: this.startedAt,
       platform: process.platform,
-      firewallActive: this.firewall.isActive(),
+      firewallActive: this.firewall.isActive() || this.hasFrozenProcessesFn(),
       isAdminPrivileged: this.isAdminPrivileged,
       sealedLaunchLockIds: this.firewall.getSealedLaunchLockIds(),
       autoShieldedAppIds: this.firewall.getAutoShieldedAppIds(),
@@ -724,6 +785,12 @@ export class GuardEngine extends EventEmitter {
     if (this.firewall.isActive()) {
       await this.firewall.disableHardLock();
     }
+    if (this.hasFrozenProcessesFn()) {
+      const resumed = await this.resumeFrozenProcessesFn({ restoreWindows: true });
+      if (resumed.resumed > 0) {
+        this.pushEvent('success', `已自动解冻唤醒 ${resumed.resumed} 个受保护进程，应用已恢复联网`);
+      }
+    }
     await this.firewall.unsealAutoShieldApps(false);
     await this.firewall.unsealAllLaunchLocks(cfg.apps.map((a) => a.id));
 
@@ -824,6 +891,12 @@ export class GuardEngine extends EventEmitter {
       const res = await this.firewall.disableHardLock();
       this.pushEvent('info', res.message);
     }
+    if (this.hasFrozenProcessesFn()) {
+      const resumed = await this.resumeFrozenProcessesFn({ restoreWindows: true });
+      if (resumed.resumed > 0) {
+        this.pushEvent('info', `已解冻唤醒 ${resumed.resumed} 个受保护进程`);
+      }
+    }
     this.status = 'idle';
     this.startedAt = null;
     this.lastTripReason = null;
@@ -836,6 +909,7 @@ export class GuardEngine extends EventEmitter {
 
   async syncLaunchLocks(cleanOrphanSessionRules = false): Promise<void> {
     if (cleanOrphanSessionRules && this.status === 'idle') {
+      await this.recoverOrphanedFrozenFn().catch(() => 0);
       await this.firewall.cleanupOrphanedSessionRules();
     }
     const cfg = this.getConfig();
@@ -1113,6 +1187,12 @@ export class GuardEngine extends EventEmitter {
       const res = await this.firewall.disableHardLock();
       this.pushEvent('info', res.message);
     }
+    if (this.hasFrozenProcessesFn()) {
+      const resumed = await this.resumeFrozenProcessesFn({ restoreWindows: true });
+      if (resumed.resumed > 0) {
+        this.pushEvent('success', `已解冻唤醒 ${resumed.resumed} 个受保护进程`);
+      }
+    }
     this.status = 'idle';
     this.startedAt = null;
     this.lastTripReason = null;
@@ -1263,6 +1343,25 @@ export class GuardEngine extends EventEmitter {
       this.pushEvent(res.ok ? 'danger' : 'warn', res.message);
       await this.firewall.sealAllLaunchLocks(cfg.apps);
       if (res.ok) return;
+    }
+
+    if (action === 'firewall_block' && process.platform === 'darwin') {
+      const liveMatches = await this.findProcessesFn(cfg.apps).catch(() => []);
+      this.activeProcesses = liveMatches;
+      await this.firewall.sealAllLaunchLocks(cfg.apps);
+      if (liveMatches.length === 0) {
+        this.pushEvent('info', '未发现运行中的受保护进程');
+        return;
+      }
+      const res = await this.freezeProcessesFn(liveMatches);
+      if (res.frozen > 0 || res.appNames.length > 0) {
+        const names = res.appNames.join('、') || '受保护应用';
+        this.pushEvent(
+          'danger',
+          `已冻结 ${names}（共 ${res.frozen} 个主/子进程，0 发包不关窗口），网络恢复后自动解冻唤醒`
+        );
+        return;
+      }
     }
 
     await this.firewall.sealAllLaunchLocks(cfg.apps);

@@ -43,8 +43,8 @@ const TRIP_ACTIONS: Array<{ id: TripAction; label: string; tip: string; summary:
   {
     id: 'firewall_block',
     label: '仅断应用网 (推荐)',
-    tip: '默认推荐：仅通过系统防火墙从应用层切断受保护软件的联网，不关闭软件窗口、不丢工作内容；恢复代理并安全解除熔断后秒复网（Windows 需以管理员身份运行，未提权时自动兜底强杀进程防泄露）',
-    summary: '推荐：从应用层面断网，不关闭 App 窗口（Windows 需管理员权限，未提权将自动兜底强杀防泄露）',
+    tip: '默认推荐：不关闭受保护软件窗口、不丢工作内容。Windows 通过系统防火墙切断联网（需管理员，未提权兜底强杀）；macOS 通过整棵进程树冻结实现 0 发包不断窗，网络恢复后秒解冻',
+    summary: '推荐：不断软件窗口、不丢工作内容（Windows 走系统防火墙断网，macOS 走进程树冻结 0 发包，恢复网络秒解冻）',
   },
   {
     id: 'kill_process',

@@ -1,8 +1,194 @@
 import { execFile } from 'child_process';
+import fs from 'fs';
+import path from 'path';
 import { promisify } from 'util';
 import { ProcessMatch, ProtectedApp } from '../types';
 
 const execFileAsync = promisify(execFile);
+
+interface FrozenProcRecord {
+  pid: number;
+  appId: string;
+  appName: string;
+  isChild: boolean;
+  frozenAt: string;
+}
+
+const frozenRecordsByPid = new Map<number, FrozenProcRecord>();
+
+function getFrozenStateFilePath(): string | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const electronMod = require('electron') as { app?: { getPath?: (name: string) => string } };
+    if (electronMod?.app?.getPath) {
+      return path.join(electronMod.app.getPath('userData'), 'cleankeeper-frozen-pids.json');
+    }
+  } catch {
+  }
+  return null;
+}
+
+function persistFrozenRecords(): void {
+  const filePath = getFrozenStateFilePath();
+  if (!filePath) return;
+  try {
+    if (frozenRecordsByPid.size === 0) {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      return;
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    fs.writeFileSync(
+      filePath,
+      JSON.stringify(Array.from(frozenRecordsByPid.values()), null, 2),
+      'utf-8'
+    );
+  } catch {
+  }
+}
+
+function loadPersistedFrozenRecords(): FrozenProcRecord[] {
+  const filePath = getFrozenStateFilePath();
+  if (!filePath || !fs.existsSync(filePath)) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is FrozenProcRecord =>
+        Boolean(item) && typeof item.pid === 'number' && item.pid > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+async function setMacAppWindowsVisibility(mainPids: number[], visible: boolean): Promise<void> {
+  if (process.platform !== 'darwin' || mainPids.length === 0) return;
+  const uniquePids = Array.from(new Set(mainPids.filter((p) => Number.isInteger(p) && p > 0)));
+  if (uniquePids.length === 0) return;
+  const flag = visible ? 'true' : 'false';
+  const lines = [
+    'tell application "System Events"',
+    ...uniquePids.map(
+      (pid) => `  try\n    set visible of (every process whose unix id is ${pid}) to ${flag}\n  end try`
+    ),
+    'end tell',
+  ].join('\n');
+  try {
+    await execFileAsync('/usr/bin/osascript', ['-e', lines], { timeout: 600 });
+  } catch {
+  }
+}
+
+export function isProcessFrozen(pid: number): boolean {
+  return frozenRecordsByPid.has(pid);
+}
+
+export function getFrozenProcessIds(): number[] {
+  return Array.from(frozenRecordsByPid.keys());
+}
+
+export function hasFrozenProcesses(): boolean {
+  return frozenRecordsByPid.size > 0;
+}
+
+export async function freezeProcessMatches(
+  matches: ProcessMatch[]
+): Promise<{ frozen: number; failed: number; appNames: string[] }> {
+  if (process.platform === 'win32' || matches.length === 0) {
+    return { frozen: 0, failed: 0, appNames: [] };
+  }
+
+  const targets = matches.filter((m) => m.pid !== process.pid && !frozenRecordsByPid.has(m.pid));
+  if (targets.length === 0) {
+    return {
+      frozen: 0,
+      failed: 0,
+      appNames: Array.from(new Set(matches.map((m) => m.appName))),
+    };
+  }
+
+  const mainPids = targets.filter((m) => !m.isChild).map((m) => m.pid);
+  if (mainPids.length > 0) {
+    await setMacAppWindowsVisibility(mainPids, false);
+  }
+
+  let frozen = 0;
+  let failed = 0;
+  const affectedApps = new Set<string>();
+  const nowIso = new Date().toISOString();
+
+  for (const target of targets) {
+    try {
+      process.kill(target.pid, 'SIGSTOP');
+      frozenRecordsByPid.set(target.pid, {
+        pid: target.pid,
+        appId: target.appId,
+        appName: target.appName,
+        isChild: target.isChild,
+        frozenAt: nowIso,
+      });
+      affectedApps.add(target.appName);
+      frozen += 1;
+    } catch {
+      failed += 1;
+    }
+  }
+
+  persistFrozenRecords();
+  return { frozen, failed, appNames: Array.from(affectedApps) };
+}
+
+export async function resumeFrozenProcesses(opts?: {
+  restoreWindows?: boolean;
+}): Promise<{ resumed: number; failed: number }> {
+  if (process.platform === 'win32') {
+    return { resumed: 0, failed: 0 };
+  }
+
+  for (const rec of loadPersistedFrozenRecords()) {
+    if (!frozenRecordsByPid.has(rec.pid)) {
+      frozenRecordsByPid.set(rec.pid, rec);
+    }
+  }
+
+  if (frozenRecordsByPid.size === 0) {
+    persistFrozenRecords();
+    return { resumed: 0, failed: 0 };
+  }
+
+  const records = Array.from(frozenRecordsByPid.values());
+  let resumed = 0;
+  let failed = 0;
+  const mainPids: number[] = [];
+
+  for (const rec of records) {
+    if (rec.pid === process.pid) continue;
+    try {
+      process.kill(rec.pid, 'SIGCONT');
+      resumed += 1;
+      if (!rec.isChild) mainPids.push(rec.pid);
+    } catch {
+      failed += 1;
+    }
+  }
+
+  frozenRecordsByPid.clear();
+  persistFrozenRecords();
+
+  if (opts?.restoreWindows !== false && mainPids.length > 0) {
+    await setMacAppWindowsVisibility(mainPids, true);
+  }
+
+  return { resumed, failed };
+}
+
+export async function recoverOrphanedFrozenProcesses(): Promise<number> {
+  if (process.platform === 'win32') return 0;
+  const persisted = loadPersistedFrozenRecords();
+  if (persisted.length === 0) return 0;
+  const res = await resumeFrozenProcesses({ restoreWindows: true });
+  return res.resumed;
+}
 
 interface RawProcess {
   pid: number;

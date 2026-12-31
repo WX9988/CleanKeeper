@@ -705,6 +705,84 @@ export async function lookupCustomIp(ipRaw: string): Promise<CustomIpLookupResul
   }
 }
 
+async function detectFakeIpDnsHijack(): Promise<boolean> {
+  const probeHost = async (host: string): Promise<boolean> => {
+    try {
+      const res = await Promise.race([
+        dns.promises.lookup(host, { family: 4 }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1200)),
+      ]);
+      const addr = res && typeof res === 'object' ? String(res.address || '').trim() : '';
+      return addr.startsWith('198.18.') || addr.startsWith('198.19.');
+    } catch {
+      return false;
+    }
+  };
+  if (await probeHost('cloudflare.com')) return true;
+  return probeHost('example.com');
+}
+
+export function classifyDnsLeak(params: {
+  dnsServers: string[];
+  tunActive: boolean;
+  dnsExit: { ip: string | null; geo: string | null };
+  fakeIpActive: boolean;
+}): {
+  dnsLeakWarning: boolean;
+  dnsProvider: string;
+  usingLocalProxyDns: boolean;
+} {
+  const { dnsServers, tunActive, dnsExit, fakeIpActive } = params;
+  const rawProvider = identifyDnsProvider(dnsServers);
+  const usingLocalProxyDns = dnsServers.some((s) => {
+    const v = s.trim();
+    return v === '127.0.0.1' || v === '::1' || v.startsWith('198.18.') || v.startsWith('198.19.');
+  });
+  const hasRawDomesticOsDns = dnsServers.some((s) => DOMESTIC_DNS_SERVERS.has(s.trim()));
+  const dnsGeoStr = (dnsExit.geo || '').trim();
+  const dnsGeoLooksChina = Boolean(
+    dnsGeoStr && /(\bchina\b|\bhong kong\b|\bmacau\b|中国|香港|澳门)/i.test(dnsGeoStr)
+  );
+  const dnsExitConfirmedOverseas = Boolean(dnsGeoStr && !dnsGeoLooksChina);
+
+  if (dnsGeoLooksChina) {
+    return {
+      dnsLeakWarning: true,
+      dnsProvider: hasRawDomesticOsDns ? rawProvider : '国内 DNS 出口',
+      usingLocalProxyDns,
+    };
+  }
+
+  if (tunActive && (fakeIpActive || dnsExitConfirmedOverseas || usingLocalProxyDns)) {
+    const provider = hasRawDomesticOsDns
+      ? fakeIpActive
+        ? 'TUN Fake-IP 接管'
+        : 'TUN DNS 接管'
+      : fakeIpActive && rawProvider === '系统默认'
+      ? 'TUN Fake-IP 接管'
+      : rawProvider;
+    return {
+      dnsLeakWarning: false,
+      dnsProvider: provider,
+      usingLocalProxyDns: usingLocalProxyDns || fakeIpActive,
+    };
+  }
+
+  if (hasRawDomesticOsDns) {
+    return {
+      dnsLeakWarning: true,
+      dnsProvider: rawProvider,
+      usingLocalProxyDns,
+    };
+  }
+
+  return {
+    dnsLeakWarning: false,
+    dnsProvider: rawProvider,
+    usingLocalProxyDns,
+  };
+}
+
 export async function runIpInspection(
   policy: GuardPolicy,
   forceRefresh = false
@@ -712,7 +790,6 @@ export async function runIpInspection(
   const checkedAt = new Date().toISOString();
   const proxyMode: ProxyMode = policy.proxyMode || 'rule';
   const dnsServers = dns.getServers();
-  const dnsProvider = identifyDnsProvider(dnsServers);
   const hostSec = inspectHostNetworkSecurity();
 
   const localTzId = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Unknown';
@@ -724,9 +801,10 @@ export async function runIpInspection(
   const effectiveProxyTarget =
     policy.proxyAddress.trim() || extractProxyHostPort(systemProxyRoute);
 
-  const [cf, proxyAlive] = await Promise.all([
+  const [cf, proxyAlive, fakeIpActive] = await Promise.all([
     queryCloudflareTrace(),
     effectiveProxyTarget ? checkProxyPortAlive(effectiveProxyTarget) : Promise.resolve(null),
+    hostSec.tunActive ? detectFakeIpDnsHijack() : Promise.resolve(false),
   ]);
 
   const canReuseAux =
@@ -763,13 +841,14 @@ export async function runIpInspection(
     }
   }
 
-  const usingLocalProxyDns = dnsServers.some((s) => {
-    const v = s.trim();
-    return v === '127.0.0.1' || v === '::1' || v.startsWith('198.18.') || v.startsWith('198.19.');
+  const dnsEval = classifyDnsLeak({
+    dnsServers,
+    tunActive: hostSec.tunActive,
+    dnsExit,
+    fakeIpActive,
   });
-  const hasRawDomesticOsDns = dnsServers.some((s) => DOMESTIC_DNS_SERVERS.has(s.trim()));
-  const dnsGeoLooksChina = Boolean(dnsExit.geo && /\bchina\b/i.test(dnsExit.geo));
-  const dnsLeakWarning = hasRawDomesticOsDns || (!usingLocalProxyDns && dnsGeoLooksChina);
+  const dnsLeakWarning = dnsEval.dnsLeakWarning;
+  const dnsProvider = dnsEval.dnsProvider;
 
   const directIp = regularPrimary?.ip || null;
   const exitConsistent = Boolean(regularPrimary?.ip && cf.ip ? regularPrimary.ip === cf.ip : true);

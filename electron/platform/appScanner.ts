@@ -1,4 +1,5 @@
 import { execFile } from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -220,6 +221,137 @@ function loadImageAsDataUrl(imgPath?: string): string | undefined {
   return undefined;
 }
 
+export function resolveMacIconCandidateFromResources(
+  resourcesDir: string,
+  iconHint?: string,
+  bundleBaseName?: string
+): string | undefined {
+  if (!resourcesDir || !fs.existsSync(resourcesDir)) return undefined;
+  const cleanedHint = (iconHint || '').trim();
+  if (cleanedHint) {
+    const directCandidates = [
+      path.join(resourcesDir, cleanedHint),
+      cleanedHint.toLowerCase().endsWith('.icns')
+        ? ''
+        : path.join(resourcesDir, `${cleanedHint}.icns`),
+      cleanedHint.toLowerCase().endsWith('.png')
+        ? ''
+        : path.join(resourcesDir, `${cleanedHint}.png`),
+    ].filter(Boolean);
+    for (const c of directCandidates) {
+      if (fs.existsSync(c)) return c;
+    }
+  }
+
+  try {
+    const entries = fs.readdirSync(resourcesDir);
+    const icnsFiles = entries
+      .filter((f) => f.toLowerCase().endsWith('.icns'))
+      .map((f) => {
+        const full = path.join(resourcesDir, f);
+        let size = 0;
+        try {
+          size = fs.statSync(full).size;
+        } catch {
+        }
+        return { name: f, lower: f.toLowerCase(), full, size };
+      })
+      .filter((f) => f.size > 0);
+
+    if (icnsFiles.length > 0) {
+      const hintLower = cleanedHint.replace(/\.icns$/i, '').toLowerCase();
+      const baseLower = (bundleBaseName || '').toLowerCase();
+      const preferred =
+        icnsFiles.find((f) => hintLower && f.lower === `${hintLower}.icns`) ||
+        icnsFiles.find((f) => baseLower && f.lower.includes(baseLower)) ||
+        icnsFiles.find((f) => /^(appicon|icon|electron|application)\.icns$/i.test(f.name)) ||
+        icnsFiles.sort((a, b) => b.size - a.size)[0];
+      if (preferred) return preferred.full;
+    }
+  } catch {
+  }
+  return undefined;
+}
+
+async function readMacPlistJson(plistPath: string): Promise<Record<string, any> | null> {
+  if (!fs.existsSync(plistPath)) return null;
+  try {
+    const { stdout } = await execFileAsync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', plistPath], {
+      maxBuffer: 2 * 1024 * 1024,
+      timeout: 3000,
+    });
+    if (stdout && stdout.trim()) {
+      return JSON.parse(stdout) as Record<string, any>;
+    }
+  } catch {
+  }
+  try {
+    const raw = fs.readFileSync(plistPath, 'utf-8');
+    const m = raw.match(/<key>CFBundleIconFile<\/key>\s*<string>([^<]+)<\/string>/i);
+    const mName = raw.match(/<key>CFBundleIconName<\/key>\s*<string>([^<]+)<\/string>/i);
+    if (m?.[1] || mName?.[1]) {
+      return {
+        CFBundleIconFile: m?.[1]?.trim(),
+        CFBundleIconName: mName?.[1]?.trim(),
+      };
+    }
+  } catch {
+  }
+  return null;
+}
+
+async function extractMacBundleIconDataUrl(appBundlePath: string): Promise<string | undefined> {
+  if (process.platform !== 'darwin') return undefined;
+  if (!appBundlePath || !appBundlePath.toLowerCase().endsWith('.app')) return undefined;
+  const resourcesDir = path.join(appBundlePath, 'Contents', 'Resources');
+  if (!fs.existsSync(resourcesDir)) return undefined;
+
+  const plist = await readMacPlistJson(path.join(appBundlePath, 'Contents', 'Info.plist'));
+  const iconHint =
+    (typeof plist?.CFBundleIconFile === 'string' && plist.CFBundleIconFile.trim()) ||
+    (typeof plist?.CFBundleIconName === 'string' && plist.CFBundleIconName.trim()) ||
+    (typeof plist?.CFBundleIcons?.CFBundlePrimaryIcon?.CFBundleIconName === 'string' &&
+      plist.CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName.trim()) ||
+    undefined;
+
+  const bundleBaseName = path.basename(appBundlePath, '.app');
+  const iconPath = resolveMacIconCandidateFromResources(resourcesDir, iconHint, bundleBaseName);
+  if (!iconPath) return undefined;
+
+  if (iconPath.toLowerCase().endsWith('.png')) {
+    return loadImageAsDataUrl(iconPath);
+  }
+
+  if (iconPath.toLowerCase().endsWith('.icns')) {
+    const tmpPng = path.join(
+      os.tmpdir(),
+      `ck-mac-icon-${process.pid}-${crypto.randomBytes(6).toString('hex')}.png`
+    );
+    try {
+      await execFileAsync(
+        '/usr/bin/sips',
+        ['-s', 'format', 'png', '-z', '64', '64', iconPath, '--out', tmpPng],
+        { timeout: 4000 }
+      );
+      if (fs.existsSync(tmpPng)) {
+        const buf = fs.readFileSync(tmpPng);
+        if (buf.length > 64) {
+          return `data:image/png;base64,${buf.toString('base64')}`;
+        }
+      }
+    } catch {
+    } finally {
+      try {
+        if (fs.existsSync(tmpPng)) fs.unlinkSync(tmpPng);
+      } catch {
+      }
+    }
+    return loadImageAsDataUrl(iconPath);
+  }
+
+  return undefined;
+}
+
 function getGenericWinExeIcon(): Promise<string | null> {
   if (genericWinExeIconPromise) return genericWinExeIconPromise;
   if (process.platform !== 'win32') {
@@ -306,6 +438,14 @@ export async function extractFileIconDataUrl(
     if (direct) {
       iconCache.set(cacheKey, direct);
       return direct;
+    }
+  }
+
+  if (process.platform === 'darwin' && filePath.toLowerCase().endsWith('.app')) {
+    const macIcon = await extractMacBundleIconDataUrl(filePath);
+    if (macIcon) {
+      iconCache.set(cacheKey, macIcon);
+      return macIcon;
     }
   }
 

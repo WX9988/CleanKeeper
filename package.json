@@ -1,6 +1,6 @@
 {
   "name": "cleankeeper",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Open-source Network Purity Guard & Fail-Closed Kill Switch for Windows and macOS",
   "main": "dist-electron/main.js",
   "author": "CleanKeeper Contributors",

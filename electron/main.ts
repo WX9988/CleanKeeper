@@ -1112,35 +1112,46 @@ if (gotSingleInstanceLock) {
         const defaultAutoBackfillIds = new Set(['claude-desktop', 'codex', 'orca', 'cursor', 'chatgpt']);
         const isTransientPath = (p?: string) =>
           Boolean(p && /(daemon-host-profiles|\\temp\\|\\cache\\)/i.test(p));
-        const needsBackfill = currentCfg.apps.some(
-          (a) =>
-            a.region !== 'domestic' &&
-            (a.enabled || defaultAutoBackfillIds.has(a.id)) &&
-            (!a.executablePath || !fs.existsSync(a.executablePath) || isTransientPath(a.executablePath))
-        );
+        const needsBackfill =
+          process.platform === 'darwin' ||
+          currentCfg.apps.some(
+            (a) =>
+              a.region !== 'domestic' &&
+              (a.enabled || defaultAutoBackfillIds.has(a.id)) &&
+              (!a.executablePath || !fs.existsSync(a.executablePath) || isTransientPath(a.executablePath))
+          );
         if (!needsBackfill) return;
 
         const scanned = await scanLocalApps(currentCfg.apps);
         const byId = new Map(scanned.map((d) => [d.id, d]));
         let changed = false;
-        const nextApps = currentCfg.apps.map((a) => {
-          if (a.region === 'domestic') return a;
-          if (!a.enabled && !defaultAutoBackfillIds.has(a.id)) return a;
-          const hasValidExe = Boolean(
-            a.executablePath &&
-              fs.existsSync(a.executablePath) &&
-              !isTransientPath(a.executablePath)
-          );
-          if (hasValidExe && a.iconDataUrl) return a;
-          const matched = byId.get(a.id);
-          if (!matched?.executablePath) return a;
-          changed = true;
-          return {
-            ...a,
-            executablePath: hasValidExe ? a.executablePath : matched.executablePath,
-            iconDataUrl: a.iconDataUrl || matched.iconDataUrl,
-          };
-        });
+        const nextApps = await Promise.all(
+          currentCfg.apps.map(async (a) => {
+            if (a.region === 'domestic') return a;
+            const hasValidExe = Boolean(
+              a.executablePath &&
+                fs.existsSync(a.executablePath) &&
+                !isTransientPath(a.executablePath)
+            );
+            if (process.platform === 'darwin' && hasValidExe && a.executablePath!.toLowerCase().endsWith('.app')) {
+              const freshIcon = await extractFileIconDataUrl(a.executablePath);
+              if (freshIcon && freshIcon !== a.iconDataUrl) {
+                changed = true;
+                return { ...a, iconDataUrl: freshIcon };
+              }
+            }
+            if (!a.enabled && !defaultAutoBackfillIds.has(a.id)) return a;
+            if (hasValidExe && a.iconDataUrl) return a;
+            const matched = byId.get(a.id);
+            if (!matched?.executablePath) return a;
+            changed = true;
+            return {
+              ...a,
+              executablePath: hasValidExe ? a.executablePath : matched.executablePath,
+              iconDataUrl: matched.iconDataUrl || a.iconDataUrl,
+            };
+          })
+        );
         if (changed) {
           saveAndBroadcastConfig({ ...currentCfg, apps: nextApps });
           void guardEngine.syncAfterConfigUpdate();
